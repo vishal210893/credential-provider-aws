@@ -23,6 +23,8 @@ import (
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -317,6 +319,33 @@ imagePullSecrets:
 			}},
 		}}))
 		Expect(pod.ImagePullSecrets).To(Equal([]corev1.LocalObjectReference{{Name: "registry"}}))
+	})
+})
+
+var _ = Describe("Selectors under another release name", func() {
+	It("each select labels the Deployment's pods carry", func() {
+		objs := renderOK("my-release", minimal+"replicas: 2\npodDisruptionBudget:\n  enabled: true\n")
+		podLabels := as[appsv1.Deployment](objs.one("Deployment", name)).Spec.Template.Labels
+		Expect(podLabels).To(HaveKeyWithValue("app.kubernetes.io/instance", "my-release"))
+		selectors := map[string]map[string]string{
+			"Service":             as[corev1.Service](objs.one("Service", name)).Spec.Selector,
+			"NetworkPolicy":       as[networkingv1.NetworkPolicy](objs.one("NetworkPolicy", name)).Spec.PodSelector.MatchLabels,
+			"PodDisruptionBudget": as[policyv1.PodDisruptionBudget](objs.one("PodDisruptionBudget", name)).Spec.Selector.MatchLabels,
+		}
+		for kind, selector := range selectors {
+			Expect(selector).NotTo(BeEmpty(), kind)
+			for k, v := range selector {
+				Expect(podLabels).To(HaveKeyWithValue(k, v), kind)
+			}
+		}
+	})
+})
+
+var _ = Describe("The default pod", func() {
+	It("uses the pod network and keeps the ServiceAccount token", func() {
+		pod := deployment(minimal).Spec.Template.Spec
+		Expect(pod.HostNetwork).To(BeFalse())
+		Expect(pod.AutomountServiceAccountToken).NotTo(Equal(ptrTo(false)))
 	})
 })
 
