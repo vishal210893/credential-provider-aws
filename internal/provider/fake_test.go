@@ -24,11 +24,25 @@ type fakeAWS struct {
 	AssumeErr     error                      // AssumeRole fails with this error when set
 	NoCredentials bool                       // AssumeRole returns an output with nil Credentials
 	Cluster       *eks.DescribeClusterOutput // DescribeCluster returns this
+	DescribeErr   error                      // DescribeCluster fails with this error when set
 
-	mu       sync.Mutex
-	calls    []assumeCall
-	sessions int
-	presigns int
+	mu        sync.Mutex
+	calls     []assumeCall
+	sessions  int
+	presigns  []presignCall
+	describes []describeCall
+}
+
+// presignCall is one presign: the access key that signed it and the signed x-k8s-aws-id header.
+type presignCall struct {
+	CallerKey   string
+	ClusterName string
+}
+
+// describeCall is one DescribeCluster request and the access key of the EKS client's credentials.
+type describeCall struct {
+	In        *eks.DescribeClusterInput
+	CallerKey string
 }
 
 func (f *fakeAWS) STS(_ string, creds aws.CredentialsProvider) stsAPI {
@@ -39,12 +53,24 @@ func (f *fakeAWS) Presigner(_ string, creds aws.CredentialsProvider) presignAPI 
 	return fakePresigner{f, creds}
 }
 
-func (f *fakeAWS) EKS(string, aws.CredentialsProvider) eksAPI { return fakeEKS{f} }
+func (f *fakeAWS) EKS(_ string, creds aws.CredentialsProvider) eksAPI { return fakeEKS{f, creds} }
 
 func (f *fakeAWS) Calls() []assumeCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]assumeCall(nil), f.calls...)
+}
+
+func (f *fakeAWS) Presigns() []presignCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]presignCall(nil), f.presigns...)
+}
+
+func (f *fakeAWS) Describes() []describeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]describeCall(nil), f.describes...)
 }
 
 type fakeSTS struct {
@@ -81,25 +107,39 @@ type fakePresigner struct {
 	creds aws.CredentialsProvider
 }
 
-func (p fakePresigner) PresignGetCallerIdentity(ctx context.Context, _ *sts.GetCallerIdentityInput, _ ...func(*sts.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
+// PresignGetCallerIdentity signs locally with the real STS presigner, which needs no network,
+// so the options the caller passes (the x-k8s-aws-id header) take effect and can be recorded.
+func (p fakePresigner) PresignGetCallerIdentity(ctx context.Context, in *sts.GetCallerIdentityInput, optFns ...func(*sts.PresignOptions)) (*v4.PresignedHTTPRequest, error) {
 	c, err := p.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := sts.NewPresignClient(sts.New(sts.Options{Region: "us-west-2", Credentials: p.creds})).PresignGetCallerIdentity(ctx, in, optFns...)
 	if err != nil {
 		return nil, err
 	}
 	p.f.mu.Lock()
 	defer p.f.mu.Unlock()
-	p.f.presigns++
-	return &v4.PresignedHTTPRequest{
-		URL:    fmt.Sprintf("https://sts.fake.amazonaws.com/?Action=GetCallerIdentity&X-Amz-Credential=%s&n=%d", c.AccessKeyID, p.f.presigns),
-		Method: "GET",
-	}, nil
+	p.f.presigns = append(p.f.presigns, presignCall{CallerKey: c.AccessKeyID, ClusterName: out.SignedHeader.Get("x-k8s-aws-id")})
+	return out, nil
 }
 
-type fakeEKS struct{ f *fakeAWS }
+type fakeEKS struct {
+	f     *fakeAWS
+	creds aws.CredentialsProvider
+}
 
-func (e fakeEKS) DescribeCluster(context.Context, *eks.DescribeClusterInput, ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+func (e fakeEKS) DescribeCluster(ctx context.Context, in *eks.DescribeClusterInput, _ ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+	c, err := e.creds.Retrieve(ctx)
+	if err != nil {
+		return nil, err
+	}
 	e.f.mu.Lock()
 	defer e.f.mu.Unlock()
+	e.f.describes = append(e.f.describes, describeCall{In: in, CallerKey: c.AccessKeyID})
+	if e.f.DescribeErr != nil {
+		return nil, e.f.DescribeErr
+	}
 	return e.f.Cluster, nil
 }
 

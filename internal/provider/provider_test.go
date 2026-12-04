@@ -1,0 +1,251 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/aws/smithy-go"
+	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	clocktesting "k8s.io/utils/clock/testing"
+)
+
+var (
+	_ sdk.Provider      = (*Provider)(nil)
+	_ sdk.Describer     = (*Provider)(nil)
+	_ sdk.Authorizer    = (*Provider)(nil)
+	_ sdk.HealthChecker = (*Provider)(nil)
+)
+
+var _ = Describe("Provider", func() {
+	const (
+		cluster      = "spoke-a"
+		roleArn      = "arn:aws:iam::222222222222:role/vela-spoke-a"
+		otherRoleArn = "arn:aws:iam::222222222222:role/vela-spoke-b"
+		accountArn   = "arn:aws:iam::333333333333:role/vela-account"
+		otherAccount = "arn:aws:iam::333333333333:role/vela-other"
+	)
+	var (
+		ctx        context.Context
+		fake       *fakeAWS
+		clk        *clocktesting.FakeClock
+		settings   Settings
+		identities map[string]aws.CredentialsProvider
+		cfg        Config
+	)
+
+	podCreds := staticCreds("AKIAPODFAKE", "pod-fake-secret", "pod-fake-session-token")
+	irsaCreds := staticCreds("ASIAIRSAFAKE", "irsa-fake-secret", "irsa-fake-session-token")
+
+	BeforeEach(func() {
+		ctx = context.Background()
+		fake = &fakeAWS{}
+		clk = clocktesting.NewFakeClock(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+		settings = Settings{
+			AllowedRoles:    []string{"arn:aws:iam::222222222222:role/vela-{cluster}", accountArn},
+			DefaultIdentity: IdentityPodIdentity,
+		}
+		identities = map[string]aws.CredentialsProvider{IdentityPodIdentity: podCreds, IdentityIRSA: irsaCreds}
+		cfg = Config{ClusterName: "eks-spoke-a", Region: "us-west-2", RoleArn: roleArn, ExternalID: "ext-123"}
+	})
+
+	provider := func() *Provider { return New(settings, identities, fake, clk) }
+
+	configJSON := func() []byte {
+		b, err := json.Marshal(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		return b
+	}
+
+	authorize := func() error {
+		return provider().Authorize(ctx, sdk.AuthorizeRequest{Method: sdk.MethodGetCredential, Cluster: cluster, ConfigJSON: configJSON()})
+	}
+
+	getCredential := func() (sdk.Credential, error) {
+		return provider().GetCredential(ctx, sdk.CredentialRequest{Cluster: cluster, ConfigJSON: configJSON()})
+	}
+
+	It("publishes SchemaJSON", func() {
+		Expect(provider().Schema()).To(Equal([]byte(SchemaJSON)))
+	})
+
+	Describe("Authorize", func() {
+		It("allows an allowed roleArn", func() {
+			Expect(authorize()).To(Succeed())
+		})
+
+		It("allows an allowed roleArn with an allowed accountRoleArn", func() {
+			cfg.AccountRoleArn = accountArn
+			Expect(authorize()).To(Succeed())
+		})
+
+		DescribeTable("refuses a role chain outside the allowlist without calling AWS",
+			func(role, account, refused string) {
+				cfg.RoleArn, cfg.AccountRoleArn = role, account
+				err := authorize()
+				Expect(err).To(HaveOccurred())
+				Expect(sdk.IsInvalidConfig(err)).To(BeFalse())
+				Expect(sdk.IsUnavailable(err)).To(BeFalse())
+				Expect(err.Error()).To(ContainSubstring(refused))
+				Expect(fake.Calls()).To(BeEmpty())
+				Expect(fake.Presigns()).To(BeEmpty())
+				Expect(fake.Describes()).To(BeEmpty())
+			},
+			Entry("a roleArn for another cluster", otherRoleArn, "", otherRoleArn),
+			Entry("an allowed roleArn with a disallowed accountRoleArn", roleArn, otherAccount, otherAccount),
+			Entry("a disallowed roleArn with an allowed accountRoleArn", otherRoleArn, accountArn, otherRoleArn),
+		)
+
+		It("refuses an identity the pod does not have as invalid config", func() {
+			delete(identities, IdentityIRSA)
+			cfg.Identity = IdentityIRSA
+			err := authorize()
+			Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("irsa"))
+		})
+
+		It("refuses a default identity the pod does not have as invalid config", func() {
+			delete(identities, IdentityIRSA)
+			settings.DefaultIdentity = IdentityIRSA
+			err := authorize()
+			Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("irsa"))
+		})
+	})
+
+	Describe("GetCredential", func() {
+		It("returns an EKS token signed by the spoke session that lives 14 minutes", func() {
+			cred, err := getCredential()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cred.Token).To(HavePrefix("k8s-aws-v1."))
+			Expect(cred.Expiration).To(Equal(clk.Now().Add(14 * time.Minute)))
+
+			calls := fake.Calls()
+			Expect(calls).To(HaveLen(1))
+			Expect(calls[0].CallerKey).To(Equal("AKIAPODFAKE"))
+			Expect(aws.ToString(calls[0].In.RoleArn)).To(Equal(roleArn))
+			Expect(fake.Presigns()).To(Equal([]presignCall{{CallerKey: "ASIA1", ClusterName: "eks-spoke-a"}}))
+		})
+
+		It("uses the IRSA source when the config asks for irsa", func() {
+			cfg.Identity = IdentityIRSA
+			_, err := getCredential()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.Calls()[0].CallerKey).To(Equal("ASIAIRSAFAKE"))
+		})
+
+		It("uses the default identity when the config names none", func() {
+			settings.DefaultIdentity = IdentityIRSA
+			_, err := getCredential()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.Calls()[0].CallerKey).To(Equal("ASIAIRSAFAKE"))
+		})
+
+		It("assumes the account role and then the spoke role", func() {
+			cfg.AccountRoleArn = accountArn
+			_, err := getCredential()
+			Expect(err).NotTo(HaveOccurred())
+
+			calls := fake.Calls()
+			Expect(calls).To(HaveLen(2))
+			Expect(aws.ToString(calls[0].In.RoleArn)).To(Equal(accountArn))
+			Expect(calls[0].CallerKey).To(Equal("AKIAPODFAKE"))
+			Expect(aws.ToString(calls[1].In.RoleArn)).To(Equal(roleArn))
+			Expect(calls[1].CallerKey).To(Equal("ASIA1"))
+			Expect(fake.Presigns()).To(Equal([]presignCall{{CallerKey: "ASIA2", ClusterName: "eks-spoke-a"}}))
+		})
+
+		It("returns PermissionDenied when AssumeRole is refused", func() {
+			fake.AssumeErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
+			_, err := getCredential()
+			Expect(sdk.IsPermissionDenied(err)).To(BeTrue())
+		})
+	})
+
+	Describe("DescribeCluster", func() {
+		describeCluster := func() (sdk.ClusterDescription, error) {
+			return provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: cluster, ConfigJSON: configJSON()})
+		}
+
+		It("describes the cluster with the spoke session", func() {
+			fake.Cluster = eksCluster(types.ClusterStatusActive)
+			d, err := describeCluster()
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(fake.Calls()).To(HaveLen(1))
+			describes := fake.Describes()
+			Expect(describes).To(HaveLen(1))
+			Expect(aws.ToString(describes[0].In.Name)).To(Equal("eks-spoke-a"))
+			Expect(describes[0].CallerKey).To(Equal("ASIA1"))
+
+			want, err := describe(eksCluster(types.ClusterStatusActive))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(d).To(Equal(want))
+		})
+
+		It("returns InvalidConfig when EKS does not know the cluster", func() {
+			fake.DescribeErr = &smithy.GenericAPIError{Code: "ResourceNotFoundException", Message: "No cluster found for name: eks-spoke-a."}
+			_, err := describeCluster()
+			Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+		})
+	})
+
+	Describe("Check", func() {
+		It("passes when every identity source retrieves", func() {
+			Expect(provider().Check(ctx)).To(Succeed())
+		})
+
+		It("fails naming the identity whose source fails", func() {
+			identities[IdentityIRSA] = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				return aws.Credentials{}, errors.New("token file missing")
+			})
+			err := provider().Check(ctx)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("irsa"))
+		})
+
+		It("returns the context's error promptly when the context is cancelled", func() {
+			identities[IdentityPodIdentity] = aws.CredentialsProviderFunc(func(c context.Context) (aws.Credentials, error) {
+				<-c.Done()
+				return aws.Credentials{}, c.Err()
+			})
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			done := make(chan error, 1)
+			go func() { done <- provider().Check(cancelled) }()
+			var err error
+			Eventually(done).WithTimeout(time.Second).Should(Receive(&err))
+			Expect(errors.Is(err, context.Canceled)).To(BeTrue())
+		})
+	})
+
+	It("logs no token or secret", func() {
+		var buf bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		DeferCleanup(func() { slog.SetDefault(previous) })
+
+		cred, err := getCredential()
+		Expect(err).NotTo(HaveOccurred())
+		fake.AssumeErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
+		_, err = getCredential()
+		Expect(err).To(HaveOccurred())
+
+		log := buf.String()
+		Expect(log).NotTo(ContainSubstring(cred.Token))
+		for _, s := range []string{
+			"AKIAPODFAKE", "pod-fake-secret", "pod-fake-session-token",
+			"ASIAIRSAFAKE", "irsa-fake-secret", "irsa-fake-session-token",
+			"ASIA1", "fake-secret-1", "fake-session-token-1",
+		} {
+			Expect(log).NotTo(ContainSubstring(s))
+		}
+	})
+})
