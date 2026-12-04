@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "credential-provider-aws.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "credential-provider-aws.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "credential-provider-aws.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: grpc
+      port: 8443
+      targetPort: grpc
+      protocol: TCP

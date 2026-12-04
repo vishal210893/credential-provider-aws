@@ -1,0 +1,28 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "credential-provider-aws.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "credential-provider-aws.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "credential-provider-aws.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8443
+      from:
+        - podSelector:
+            {{- with .Values.networkPolicy.gatewayPodLabels }}
+            matchLabels:
+              {{- toYaml . | nindent 14 }}
+            {{- else }} {}
+            {{- end }}
+    - ports:
+        - protocol: TCP
+          port: 8081
+{{- end }}

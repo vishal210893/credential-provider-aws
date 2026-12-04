@@ -1,0 +1,14 @@
+{{- if and .Values.podDisruptionBudget.enabled (gt (float64 .Values.replicas) 1.0) }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "credential-provider-aws.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "credential-provider-aws.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "credential-provider-aws.selectorLabels" . | nindent 6 }}
+{{- end }}
