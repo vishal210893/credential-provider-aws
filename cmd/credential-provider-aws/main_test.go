@@ -80,7 +80,7 @@ var _ = Describe("build", func() {
 
 	It("refuses a default identity the pod does not have", func() {
 		setPodIdentity()
-		settings = writeSettings("allowedRoles: [a]\ndefaultIdentity: irsa\n")
+		settings = writeSettings("allowedRoles:\n- arn:aws:iam::222222222222:role/vela-{cluster}\ndefaultIdentity: irsa\n")
 		_, _, err := build(args(), getenv)
 		Expect(err).To(MatchError(ContainSubstring("irsa")))
 	})

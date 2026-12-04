@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"strings"
 
 	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
 	"sigs.k8s.io/yaml"
@@ -27,6 +29,9 @@ type Config struct {
 
 // SchemaJSON is the OpenAPI v3 schema of Config, published in the registration.
 const SchemaJSON = `{"type":"object","additionalProperties":false,"required":["clusterName","region","roleArn","externalId"],"properties":{"clusterName":{"type":"string","minLength":1},"region":{"type":"string","minLength":1},"roleArn":{"type":"string","pattern":"^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$"},"externalId":{"type":"string","minLength":1},"accountRoleArn":{"type":"string","pattern":"^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$"},"identity":{"type":"string","enum":["podIdentity","irsa"]}}}`
+
+// roleArnRE is the role ARN pattern of SchemaJSON.
+var roleArnRE = regexp.MustCompile(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$`)
 
 func decodeConfig(configJSON []byte) (Config, error) {
 	var c Config
@@ -58,8 +63,13 @@ func LoadSettings(path string) (Settings, error) {
 		return Settings{}, fmt.Errorf("settings %s: allowedRoles must not be empty", path)
 	}
 	for i, r := range s.AllowedRoles {
-		if r == "" {
+		switch {
+		case r == "":
 			return Settings{}, fmt.Errorf("settings %s: allowedRoles[%d] is empty", path, i)
+		case strings.TrimSpace(r) != r:
+			return Settings{}, fmt.Errorf("settings %s: allowedRoles[%d] %q has leading or trailing whitespace", path, i, r)
+		case !roleArnRE.MatchString(strings.ReplaceAll(r, clusterPlaceholder, "x")):
+			return Settings{}, fmt.Errorf("settings %s: allowedRoles[%d] %q is not a role ARN", path, i, r)
 		}
 	}
 	switch s.DefaultIdentity {

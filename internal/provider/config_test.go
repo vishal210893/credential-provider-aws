@@ -48,14 +48,14 @@ var _ = Describe("LoadSettings", func() {
 	}
 
 	It("returns the allowed roles and defaults the identity to podIdentity", func() {
-		s, err := LoadSettings(write("allowedRoles:\n- arn:aws:iam::*:role/vela-{cluster}\n- arn:aws:iam::111111111111:role/other\n"))
+		s, err := LoadSettings(write("allowedRoles:\n- arn:aws:iam::222222222222:role/vela-{cluster}\n- arn:aws:iam::111111111111:role/other\n"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(s.AllowedRoles).To(Equal([]string{"arn:aws:iam::*:role/vela-{cluster}", "arn:aws:iam::111111111111:role/other"}))
+		Expect(s.AllowedRoles).To(Equal([]string{"arn:aws:iam::222222222222:role/vela-{cluster}", "arn:aws:iam::111111111111:role/other"}))
 		Expect(s.DefaultIdentity).To(Equal(IdentityPodIdentity))
 	})
 
 	It("keeps defaultIdentity irsa", func() {
-		s, err := LoadSettings(write("allowedRoles: [a]\ndefaultIdentity: irsa\n"))
+		s, err := LoadSettings(write("allowedRoles: [\"arn:aws:iam::222222222222:role/a\"]\ndefaultIdentity: irsa\n"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.DefaultIdentity).To(Equal(IdentityIRSA))
 	})
@@ -73,8 +73,24 @@ var _ = Describe("LoadSettings", func() {
 		Entry("empty file", "", "is empty"),
 		Entry("allowedRoles missing", "defaultIdentity: irsa\n", "allowedRoles must not be empty"),
 		Entry("allowedRoles empty", "allowedRoles: []\n", "allowedRoles must not be empty"),
-		Entry("an empty entry", "allowedRoles: [a, \"\"]\n", "allowedRoles[1] is empty"),
-		Entry("unknown defaultIdentity", "allowedRoles: [a]\ndefaultIdentity: other\n", `defaultIdentity "other"`),
+		Entry("an empty entry", "allowedRoles: [\"arn:aws:iam::222222222222:role/a\", \"\"]\n", "allowedRoles[1] is empty"),
+		Entry("unknown defaultIdentity", "allowedRoles: [\"arn:aws:iam::222222222222:role/a\"]\ndefaultIdentity: other\n", `defaultIdentity "other"`),
 		Entry("unknown key", "allowedRole: [a]\n", `unknown field "allowedRole"`),
+		Entry("an entry without the ARN prefix", "allowedRoles: [\"role/vela-*\"]\n", `allowedRoles[0] "role/vela-*" is not a role ARN`),
+		Entry("a whitespace entry", "allowedRoles: [\"arn:aws:iam::222222222222:role/a\", \" \"]\n", `allowedRoles[1] " " has leading or trailing whitespace`),
+		Entry("an entry with leading whitespace", "allowedRoles: [\" arn:aws:iam::222222222222:role/a\"]\n", `allowedRoles[0] " arn:aws:iam::222222222222:role/a" has leading or trailing whitespace`),
+		Entry("an entry with trailing whitespace", "allowedRoles: [\"arn:aws:iam::222222222222:role/a \"]\n", `allowedRoles[0] "arn:aws:iam::222222222222:role/a " has leading or trailing whitespace`),
+		Entry("a short account ID", "allowedRoles: [\"arn:aws:iam::123:role/x\"]\n", `allowedRoles[0] "arn:aws:iam::123:role/x" is not a role ARN`),
+		Entry("the placeholder alone", "allowedRoles: [\"{cluster}\"]\n", `allowedRoles[0] "{cluster}" is not a role ARN`),
+	)
+
+	DescribeTable("accepts role ARN entries",
+		func(entry string) {
+			s, err := LoadSettings(write("allowedRoles: [\"" + entry + "\"]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.AllowedRoles).To(Equal([]string{entry}))
+		},
+		Entry("with the placeholder", "arn:aws:iam::222222222222:role/vela-{cluster}"),
+		Entry("in another partition, with a path", "arn:aws-cn:iam::222222222222:role/path/vela"),
 	)
 })
