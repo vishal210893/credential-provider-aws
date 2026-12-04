@@ -8,5 +8,5 @@ RUN CGO_ENABLED=0 go build -trimpath -o /credential-provider-aws ./cmd/credentia
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=build /credential-provider-aws /credential-provider-aws
-USER nonroot
+USER 65532:65532
 ENTRYPOINT ["/credential-provider-aws"]
