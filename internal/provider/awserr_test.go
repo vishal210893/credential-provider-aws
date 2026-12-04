@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,6 +45,24 @@ var _ = Describe("awsError", func() {
 		Entry("context.DeadlineExceeded", context.DeadlineExceeded, unavailable, "sts:AssumeRole: context deadline exceeded"),
 		Entry("a plain error", errors.New("dial tcp: timeout"), unavailable, "sts:AssumeRole: dial tcp: timeout"),
 		Entry("a wrapped API error maps by its code", fmt.Errorf("operation error STS: %w", apiErr("AccessDenied")), denied, "sts:AssumeRole: AccessDenied: boom"),
+	)
+
+	responseErr := func(requestID string, err error) error {
+		return &smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: &awshttp.ResponseError{
+			ResponseError: &smithyhttp.ResponseError{Response: &smithyhttp.Response{Response: &http.Response{StatusCode: 403}}, Err: err},
+			RequestID:     requestID,
+		}}
+	}
+
+	DescribeTable("appends the AWS request ID when the error carries one",
+		func(err error, kind []bool, text string) {
+			got := awsError("sts:AssumeRole", err)
+			Expect(got).To(MatchError(text))
+			Expect([]bool{sdk.IsPermissionDenied(got), sdk.IsInvalidConfig(got), sdk.IsUnavailable(got)}).To(Equal(kind))
+		},
+		Entry("AccessDenied", responseErr("0c6b7f1e-req", apiErr("AccessDenied")), denied, "sts:AssumeRole: AccessDenied: boom (request ID 0c6b7f1e-req)"),
+		Entry("Throttling", responseErr("0c6b7f1e-req", apiErr("Throttling")), unavailable, "sts:AssumeRole: Throttling: boom (request ID 0c6b7f1e-req)"),
+		Entry("an empty request ID", responseErr("", apiErr("AccessDenied")), denied, "sts:AssumeRole: AccessDenied: boom"),
 	)
 
 	It("returns nil for a nil error", func() {
