@@ -1,0 +1,100 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/vishal210893/credential-provider-aws/internal/provider"
+)
+
+var _ = Describe("build", func() {
+	var (
+		env      map[string]string
+		settings string
+	)
+
+	getenv := func(k string) string { return env[k] }
+
+	writeSettings := func(content string) string {
+		path := filepath.Join(GinkgoT().TempDir(), "settings.yaml")
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		return path
+	}
+
+	setPodIdentity := func() {
+		env["AWS_CONTAINER_CREDENTIALS_FULL_URI"] = "http://127.0.0.1:1/v1/credentials"
+		env["AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE"] = filepath.Join(GinkgoT().TempDir(), "token")
+	}
+	setIRSA := func() {
+		env["AWS_WEB_IDENTITY_TOKEN_FILE"] = filepath.Join(GinkgoT().TempDir(), "web-identity-token")
+		env["AWS_ROLE_ARN"] = "arn:aws:iam::111111111111:role/provider"
+		env["AWS_REGION"] = "us-east-1"
+	}
+
+	args := func(extra ...string) []string {
+		return append([]string{
+			"--config-file=" + settings,
+			"--name=aws",
+			"--allowed-caller=system:serviceaccount:vela-system:kubevela-cluster-gateway",
+		}, extra...)
+	}
+
+	BeforeEach(func() {
+		env = map[string]string{}
+		settings = writeSettings("allowedRoles:\n- arn:aws:iam::222222222222:role/vela-{cluster}\n")
+	})
+
+	It("returns the provider and options for Pod Identity", func() {
+		setPodIdentity()
+		p, o, err := build(args(), getenv)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(o.Name).To(Equal("aws"))
+		Expect(o.AllowedCaller).To(Equal("system:serviceaccount:vela-system:kubevela-cluster-gateway"))
+		Expect(o.ExtraRegistrationData).To(HaveKeyWithValue("identities", "podIdentity"))
+		Expect(string(p.Schema())).To(Equal(provider.SchemaJSON))
+	})
+
+	It("defaults the name to aws", func() {
+		setPodIdentity()
+		_, o, err := build([]string{"--config-file=" + settings}, getenv)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(o.Name).To(Equal("aws"))
+	})
+
+	It("lists both identities when both are in the environment", func() {
+		setPodIdentity()
+		setIRSA()
+		_, o, err := build(args(), getenv)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(o.ExtraRegistrationData).To(HaveKeyWithValue("identities", "podIdentity,irsa"))
+	})
+
+	It("needs --config-file", func() {
+		setPodIdentity()
+		_, _, err := build([]string{"--name=aws"}, getenv)
+		Expect(err).To(MatchError(ContainSubstring("--config-file")))
+	})
+
+	It("refuses a default identity the pod does not have", func() {
+		setPodIdentity()
+		settings = writeSettings("allowedRoles: [a]\ndefaultIdentity: irsa\n")
+		_, _, err := build(args(), getenv)
+		Expect(err).To(MatchError(ContainSubstring("irsa")))
+	})
+
+	It("returns the error from provider.Identities when no identity is in the environment", func() {
+		_, wantErr := provider.Identities(getenv)
+		Expect(wantErr).To(HaveOccurred())
+		_, _, err := build(args(), getenv)
+		Expect(err).To(MatchError(wantErr.Error()))
+	})
+
+	It("refuses an unknown flag", func() {
+		setPodIdentity()
+		_, _, err := build(args("--no-such-flag"), getenv)
+		Expect(err).To(MatchError(ContainSubstring("no-such-flag")))
+	})
+})

@@ -1,0 +1,72 @@
+// Command credential-provider-aws serves EKS credentials to cluster-gateway.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
+	"github.com/spf13/pflag"
+	"k8s.io/utils/clock"
+
+	"github.com/vishal210893/credential-provider-aws/internal/provider"
+)
+
+func main() {
+	p, o, err := build(os.Args[1:], os.Getenv)
+	if errors.Is(err, pflag.ErrHelp) {
+		fmt.Println(err)
+		return
+	}
+	if err != nil {
+		slog.Error("credential-provider-aws cannot start", "error", err)
+		os.Exit(1)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err = sdk.Run(ctx, p, o)
+	stop()
+	if err != nil {
+		slog.Error("credential-provider-aws stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+// build parses the flags, loads the settings and the identities, and returns what main passes to sdk.Run.
+func build(args []string, getenv func(string) string) (sdk.Provider, sdk.Options, error) {
+	o := sdk.Options{Name: "aws"}
+	var configFile string
+	fs := pflag.NewFlagSet("credential-provider-aws", pflag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&configFile, "config-file", "", "path of the settings file (allowedRoles, defaultIdentity)")
+	sdk.BindFlags(fs, &o)
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return nil, sdk.Options{}, fmt.Errorf("%w\n%s", err, fs.FlagUsages())
+		}
+		return nil, sdk.Options{}, err
+	}
+	if configFile == "" {
+		return nil, sdk.Options{}, errors.New("--config-file is required")
+	}
+	settings, err := provider.LoadSettings(configFile)
+	if err != nil {
+		return nil, sdk.Options{}, err
+	}
+	identities, err := provider.Identities(getenv)
+	if err != nil {
+		return nil, sdk.Options{}, err
+	}
+	names := provider.IdentityNames(identities)
+	if _, ok := identities[settings.DefaultIdentity]; !ok {
+		return nil, sdk.Options{}, fmt.Errorf("defaultIdentity %s is not available in this pod (available: %s)", settings.DefaultIdentity, strings.Join(names, ","))
+	}
+	o.ExtraRegistrationData = map[string]string{"identities": strings.Join(names, ",")}
+	return provider.New(settings, identities, provider.NewClients(), clock.RealClock{}), o, nil
+}
