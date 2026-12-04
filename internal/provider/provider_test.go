@@ -197,6 +197,42 @@ var _ = Describe("Provider", func() {
 		})
 	})
 
+	Describe("without Authorize", func() {
+		describeCluster := func() error {
+			_, err := provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: cluster, ConfigJSON: configJSON()})
+			return err
+		}
+		getCred := func() error {
+			_, err := getCredential()
+			return err
+		}
+
+		DescribeTable("refuses a role chain outside the allowlist as PermissionDenied without calling AWS",
+			func(call func() error, role, account string) {
+				fake.Cluster = eksCluster(types.ClusterStatusActive)
+				cfg.RoleArn, cfg.AccountRoleArn = role, account
+				err := call()
+				Expect(sdk.IsPermissionDenied(err)).To(BeTrue())
+				Expect(fake.Calls()).To(BeEmpty())
+				Expect(fake.Presigns()).To(BeEmpty())
+				Expect(fake.Describes()).To(BeEmpty())
+			},
+			Entry("GetCredential, disallowed roleArn", getCred, otherRoleArn, ""),
+			Entry("GetCredential, disallowed accountRoleArn", getCred, roleArn, otherAccount),
+			Entry("DescribeCluster, disallowed roleArn", describeCluster, otherRoleArn, ""),
+			Entry("DescribeCluster, disallowed accountRoleArn", describeCluster, roleArn, otherAccount),
+		)
+
+		It("refuses an identity the pod does not have in GetCredential as invalid config without calling AWS", func() {
+			delete(identities, IdentityIRSA)
+			cfg.Identity = IdentityIRSA
+			err := getCred()
+			Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+			Expect(fake.Calls()).To(BeEmpty())
+			Expect(fake.Presigns()).To(BeEmpty())
+		})
+	})
+
 	Describe("Check", func() {
 		It("passes when every identity source retrieves", func() {
 			Expect(provider().Check(ctx)).To(Succeed())

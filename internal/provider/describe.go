@@ -13,13 +13,9 @@ import (
 	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
 )
 
-// DescribeCluster runs the role chain and describes the cluster with the spoke session.
+// DescribeCluster checks the config, runs the role chain and describes the cluster with the spoke session.
 func (p *Provider) DescribeCluster(ctx context.Context, req sdk.DescribeRequest) (sdk.ClusterDescription, error) {
-	cfg, hub, err := p.source(req.ConfigJSON)
-	if err != nil {
-		return sdk.ClusterDescription{}, err
-	}
-	session, err := spokeSession(ctx, p.clients, hub, cfg, req.Cluster)
+	cfg, session, err := p.session(ctx, req.ConfigJSON, req.Cluster)
 	if err != nil {
 		return sdk.ClusterDescription{}, err
 	}

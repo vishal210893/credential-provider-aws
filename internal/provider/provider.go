@@ -26,45 +26,61 @@ func New(settings Settings, identities map[string]aws.CredentialsProvider, clien
 
 func (p *Provider) Schema() []byte { return []byte(SchemaJSON) }
 
-// source decodes the config and returns it with the hub credential source of its identity.
-func (p *Provider) source(configJSON []byte) (Config, aws.CredentialsProvider, error) {
-	cfg, err := decodeConfig(configJSON)
-	if err != nil {
-		return Config{}, nil, err
+// check refuses a config whose identity the pod does not have (sdk.InvalidConfig) or whose
+// roles are not allowed for the request cluster (a plain error).
+func (p *Provider) check(cfg Config, cluster string) error {
+	if _, ok := p.identities[p.identity(cfg)]; !ok {
+		return sdk.InvalidConfig(fmt.Errorf("identity %q is not available in this pod (available: %s)", p.identity(cfg), strings.Join(IdentityNames(p.identities), ",")))
 	}
-	name := cfg.Identity
-	if name == "" {
-		name = p.settings.DefaultIdentity
+	if !p.settings.allows(cfg.RoleArn, cluster) {
+		return fmt.Errorf("roleArn %s is not allowed for cluster %s", cfg.RoleArn, cluster)
 	}
-	hub, ok := p.identities[name]
-	if !ok {
-		return Config{}, nil, sdk.InvalidConfig(fmt.Errorf("identity %q is not available in this pod (available: %s)", name, strings.Join(IdentityNames(p.identities), ",")))
-	}
-	return cfg, hub, nil
-}
-
-// Authorize refuses a config whose identity is missing or whose roles are not allowed for the cluster.
-func (p *Provider) Authorize(_ context.Context, req sdk.AuthorizeRequest) error {
-	cfg, _, err := p.source(req.ConfigJSON)
-	if err != nil {
-		return err
-	}
-	if !p.settings.allows(cfg.RoleArn, req.Cluster) {
-		return fmt.Errorf("roleArn %s is not allowed for cluster %s", cfg.RoleArn, req.Cluster)
-	}
-	if cfg.AccountRoleArn != "" && !p.settings.allows(cfg.AccountRoleArn, req.Cluster) {
-		return fmt.Errorf("accountRoleArn %s is not allowed for cluster %s", cfg.AccountRoleArn, req.Cluster)
+	if cfg.AccountRoleArn != "" && !p.settings.allows(cfg.AccountRoleArn, cluster) {
+		return fmt.Errorf("accountRoleArn %s is not allowed for cluster %s", cfg.AccountRoleArn, cluster)
 	}
 	return nil
 }
 
+// identity is the identity a config asks for: its own, or the default.
+func (p *Provider) identity(cfg Config) string {
+	if cfg.Identity != "" {
+		return cfg.Identity
+	}
+	return p.settings.DefaultIdentity
+}
+
+// Authorize refuses a config whose identity is missing or whose roles are not allowed for the cluster.
+func (p *Provider) Authorize(_ context.Context, req sdk.AuthorizeRequest) error {
+	cfg, err := decodeConfig(req.ConfigJSON)
+	if err != nil {
+		return err
+	}
+	return p.check(cfg, req.Cluster)
+}
+
+// session decodes and checks the config, then runs the role chain. It does not rely on the SDK
+// having called Authorize: a refused role is sdk.PermissionDenied here, never sent to STS.
+func (p *Provider) session(ctx context.Context, configJSON []byte, cluster string) (Config, aws.CredentialsProvider, error) {
+	cfg, err := decodeConfig(configJSON)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	if err := p.check(cfg, cluster); err != nil {
+		if !sdk.IsInvalidConfig(err) {
+			err = sdk.PermissionDenied(err)
+		}
+		return Config{}, nil, err
+	}
+	session, err := spokeSession(ctx, p.clients, p.identities[p.identity(cfg)], cfg, cluster)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	return cfg, session, nil
+}
+
 func (p *Provider) GetCredential(ctx context.Context, req sdk.CredentialRequest) (sdk.Credential, error) {
 	now := p.clock.Now()
-	cfg, hub, err := p.source(req.ConfigJSON)
-	if err != nil {
-		return sdk.Credential{}, err
-	}
-	session, err := spokeSession(ctx, p.clients, hub, cfg, req.Cluster)
+	cfg, session, err := p.session(ctx, req.ConfigJSON, req.Cluster)
 	if err != nil {
 		return sdk.Credential{}, err
 	}
