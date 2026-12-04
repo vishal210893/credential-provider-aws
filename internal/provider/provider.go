@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -26,9 +28,18 @@ func New(settings Settings, identities map[string]aws.CredentialsProvider, clien
 
 func (p *Provider) Schema() []byte { return []byte(SchemaJSON) }
 
-// check refuses a config whose identity the pod does not have (sdk.InvalidConfig) or whose
-// roles are not allowed for the request cluster (a plain error).
+// regionRE is the shape of an AWS region name.
+var regionRE = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// check refuses a malformed region, an empty request cluster name or an identity the pod does
+// not have (sdk.InvalidConfig), or roles that are not allowed for the request cluster (a plain error).
 func (p *Provider) check(cfg Config, cluster string) error {
+	if !regionRE.MatchString(cfg.Region) {
+		return sdk.InvalidConfig(fmt.Errorf("region %q is not a valid AWS region name", cfg.Region))
+	}
+	if cluster == "" {
+		return sdk.InvalidConfig(errors.New("the request has an empty cluster name"))
+	}
 	if _, ok := p.identities[p.identity(cfg)]; !ok {
 		return sdk.InvalidConfig(fmt.Errorf("identity %q is not available in this pod (available: %s)", p.identity(cfg), strings.Join(IdentityNames(p.identities), ",")))
 	}

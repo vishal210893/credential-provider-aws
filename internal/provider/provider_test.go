@@ -233,6 +233,57 @@ var _ = Describe("Provider", func() {
 		})
 	})
 
+	Describe("request checks before the allowlist", func() {
+		type call func(cluster string) error
+		authorizeFor := func(c string) error {
+			return provider().Authorize(ctx, sdk.AuthorizeRequest{Method: sdk.MethodGetCredential, Cluster: c, ConfigJSON: configJSON()})
+		}
+		getCredFor := func(c string) error {
+			_, err := provider().GetCredential(ctx, sdk.CredentialRequest{Cluster: c, ConfigJSON: configJSON()})
+			return err
+		}
+		describeFor := func(c string) error {
+			_, err := provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: c, ConfigJSON: configJSON()})
+			return err
+		}
+		expectNoAWS := func() {
+			Expect(fake.Calls()).To(BeEmpty())
+			Expect(fake.Presigns()).To(BeEmpty())
+			Expect(fake.Describes()).To(BeEmpty())
+		}
+
+		DescribeTable("refuse a region of the wrong format as invalid config",
+			func(c call, region string) {
+				fake.Cluster = eksCluster(types.ClusterStatusActive)
+				cfg.Region = region
+				err := c(cluster)
+				Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+				Expect(err.Error()).To(ContainSubstring(region))
+				expectNoAWS()
+			},
+			Entry("Authorize, upper case", call(authorizeFor), "US-WEST-2"),
+			Entry("Authorize, a space", call(authorizeFor), "us west 2"),
+			Entry("GetCredential, upper case", call(getCredFor), "US-WEST-2"),
+			Entry("GetCredential, a slash", call(getCredFor), "us-west-2/x"),
+			Entry("DescribeCluster, upper case", call(describeFor), "US-WEST-2"),
+			Entry("DescribeCluster, a dot", call(describeFor), "us-west-2.example"),
+		)
+
+		DescribeTable("refuse an empty request cluster name as invalid config, even for a fixed entry",
+			func(c call) {
+				fake.Cluster = eksCluster(types.ClusterStatusActive)
+				cfg.RoleArn = accountArn
+				err := c("")
+				Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+				Expect(err.Error()).To(ContainSubstring("cluster name"))
+				expectNoAWS()
+			},
+			Entry("Authorize", call(authorizeFor)),
+			Entry("GetCredential", call(getCredFor)),
+			Entry("DescribeCluster", call(describeFor)),
+		)
+	})
+
 	Describe("a hub identity that fails to retrieve", func() {
 		describeCluster := func() error {
 			_, err := provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: cluster, ConfigJSON: configJSON()})
