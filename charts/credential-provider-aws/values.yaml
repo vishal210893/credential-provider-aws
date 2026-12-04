@@ -66,5 +66,5 @@ affinity: {}
 podAnnotations: {}
 # Extra environment variables for the container.
 extraEnv: []
-# Seconds the pod gets to stop and hand the Lease back.
+# Seconds the pod gets to stop and hand the Lease back; keep it above leaderElection.renewDeadline plus 5 seconds.
 terminationGracePeriodSeconds: 30

@@ -24,6 +24,17 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not $v.gateway.serviceAccount }}
 {{- fail "gateway.serviceAccount must be set to the ServiceAccount cluster-gateway runs as" }}
 {{- end }}
+{{- range $key, $label := dict "gateway.secretNamespace" $v.gateway.secretNamespace "gateway.serviceAccount" $v.gateway.serviceAccount }}
+{{- if not (and (kindIs "string" $label) (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $label)) }}
+{{- fail (printf "%s (%v) must be a DNS-1123 label: lower-case letters, digits and -, at most 63 characters" $key $label) }}
+{{- end }}
+{{- end }}
+{{- $le := $v.leaderElection }}
+{{- range $key, $d := dict "leaderElection.leaseDuration" $le.leaseDuration "leaderElection.renewDeadline" $le.renewDeadline "leaderElection.retryPeriod" $le.retryPeriod "healthCheckInterval" $v.healthCheckInterval }}
+{{- if not (and (kindIs "string" $d) (regexMatch "^([0-9]+(ms|s|m|h))+$" $d)) }}
+{{- fail (printf "%s (%v) must be a duration such as 15s, 500ms or 1m30s" $key $d) }}
+{{- end }}
+{{- end }}
 {{- if or (not (kindIs "slice" $v.allowedRoles)) (empty $v.allowedRoles) }}
 {{- fail "allowedRoles must be a list of at least one IAM role ARN" }}
 {{- end }}

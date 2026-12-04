@@ -18,6 +18,7 @@ package chart_test
 
 import (
 	"os"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -58,6 +59,14 @@ var _ = Describe("guards", func() {
 		Entry("replicas not whole", "vela-system", minimal+"replicas: 1.5\n", "replicas must be a whole number"),
 		Entry("replicas a string", "vela-system", minimal+"replicas: \"2\"\n", "replicas must be a number"),
 		Entry("gateway.serviceAccount empty", "vela-system", minimal+"gateway:\n  serviceAccount: \"\"\n", "gateway.serviceAccount must be set"),
+		Entry("gateway.serviceAccount blank", "vela-system", minimal+"gateway:\n  serviceAccount: \"  \"\n", "gateway.serviceAccount (  ) must be a DNS-1123 label"),
+		Entry("gateway.serviceAccount a full username", "vela-system", minimal+"gateway:\n  serviceAccount: system:serviceaccount:vela-system:gw\n", "gateway.serviceAccount (system:serviceaccount:vela-system:gw) must be a DNS-1123 label"),
+		Entry("gateway.serviceAccount longer than 63", "vela-system", minimal+"gateway:\n  serviceAccount: "+strings.Repeat("a", 64)+"\n", "must be a DNS-1123 label"),
+		Entry("gateway.secretNamespace not a label", "Vela_System", minimal+"gateway:\n  secretNamespace: Vela_System\n", "gateway.secretNamespace (Vela_System) must be a DNS-1123 label"),
+		Entry("leaderElection.leaseDuration a number", "vela-system", minimal+"leaderElection:\n  leaseDuration: 15\n", "leaderElection.leaseDuration (15) must be a duration"),
+		Entry("leaderElection.renewDeadline without a unit", "vela-system", minimal+"leaderElection:\n  renewDeadline: \"10\"\n", "leaderElection.renewDeadline (10) must be a duration"),
+		Entry("leaderElection.retryPeriod with a space", "vela-system", minimal+"leaderElection:\n  retryPeriod: 2 s\n", "leaderElection.retryPeriod (2 s) must be a duration"),
+		Entry("healthCheckInterval with a long unit", "vela-system", minimal+"healthCheckInterval: 30sec\n", "healthCheckInterval (30sec) must be a duration"),
 	)
 
 	DescribeTable("accept the values the binary accepts",
@@ -69,6 +78,8 @@ var _ = Describe("guards", func() {
 		Entry("an aws-us-gov role with {cluster}", "allowedRoles:\n  - arn:aws-us-gov:iam::222222222222:role/vela-{cluster}\n"),
 		Entry("{cluster} in the middle of the role name", "allowedRoles:\n  - arn:aws:iam::222222222222:role/vela-{cluster}-provider\n"),
 		Entry("replicas 2 from a values file", minimal+"replicas: 2\n"),
+		Entry("compound and millisecond durations", minimal+"leaderElection:\n  leaseDuration: 1m30s\n  renewDeadline: 45s\n  retryPeriod: 500ms\nhealthCheckInterval: 1h\n"),
+		Entry("a 63-character gateway ServiceAccount", minimal+"gateway:\n  serviceAccount: "+strings.Repeat("a", 63)+"\n"),
 	)
 
 	It("accepts replicas from --set, which reach the templates as int64", func() {
