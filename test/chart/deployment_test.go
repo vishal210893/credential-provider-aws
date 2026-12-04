@@ -27,8 +27,9 @@ import (
 )
 
 const (
-	tlsDir      = "/etc/credential-provider-aws-tls"
-	checksumKey = "checksum/config"
+	tlsDir        = "/etc/credential-provider-aws-tls"
+	checksumKey   = "checksum/config"
+	saChecksumKey = "checksum/serviceaccount"
 )
 
 func deployment(values string) appsv1.Deployment {
@@ -156,23 +157,40 @@ var _ = Describe("Deployment", func() {
 		))
 	})
 
-	Describe("checksum/config", func() {
-		checksum := func(values string) string {
+	Describe("checksums", func() {
+		annotation := func(key, values string) string {
 			GinkgoHelper()
 			annotations := deployment(values).Spec.Template.Annotations
-			Expect(annotations).To(HaveKey(checksumKey))
-			Expect(annotations[checksumKey]).NotTo(BeEmpty())
-			return annotations[checksumKey]
+			Expect(annotations).To(HaveKey(key))
+			Expect(annotations[key]).NotTo(BeEmpty())
+			return annotations[key]
+		}
+		checksum := func(values string) string {
+			GinkgoHelper()
+			return annotation(checksumKey, values)
 		}
 
 		It("is the same for the same values", func() {
 			Expect(checksum(minimal)).To(Equal(checksum(minimal)))
+			Expect(annotation(saChecksumKey, minimal)).To(Equal(annotation(saChecksumKey, minimal)))
 		})
 
 		It("changes with the allowlist", func() {
 			other := "allowedRoles:\n  - arn:aws:iam::444444444444:role/other\n"
 			Expect(checksum(other)).NotTo(Equal(checksum(minimal)))
 		})
+
+		It("changes with defaultIdentity", func() {
+			Expect(checksum(minimal + "defaultIdentity: irsa\n")).NotTo(Equal(checksum(minimal)))
+		})
+
+		DescribeTable("checksum/serviceaccount changes with the ServiceAccount",
+			func(values string) {
+				Expect(annotation(saChecksumKey, minimal+values)).NotTo(Equal(annotation(saChecksumKey, minimal)))
+			},
+			Entry("irsa.roleArn", "irsa:\n  roleArn: "+hubRole+"\n"),
+			Entry("serviceAccount.annotations", "serviceAccount:\n  annotations:\n    example.com/team: platform\n"),
+		)
 
 		It("sits next to podAnnotations", func() {
 			annotations := deployment(minimal + "podAnnotations:\n  team: platform\n").Spec.Template.Annotations
