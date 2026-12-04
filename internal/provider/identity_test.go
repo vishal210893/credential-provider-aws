@@ -22,6 +22,9 @@ var _ = Describe("Identities", func() {
 		authSeen  []string
 		agent     *httptest.Server
 		tokenFile string
+		expiresIn time.Duration
+		hang      bool
+		release   chan struct{}
 	)
 
 	getenv := func(k string) string { return env[k] }
@@ -38,15 +41,24 @@ var _ = Describe("Identities", func() {
 		mu.Lock()
 		authSeen = nil
 		mu.Unlock()
+		expiresIn, hang, release = time.Hour, false, make(chan struct{})
 		agent = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			authSeen = append(authSeen, r.Header.Get("Authorization"))
 			mu.Unlock()
+			if hang {
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"AccessKeyId":"AKIDPOD","SecretAccessKey":"s","Token":"t","Expiration":%q}`,
-				time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+				time.Now().Add(expiresIn).UTC().Format(time.RFC3339))
 		}))
 		DeferCleanup(agent.Close)
+		DeferCleanup(func() { close(release) })
 		tokenFile = filepath.Join(GinkgoT().TempDir(), "eks-pod-identity-token")
 		Expect(os.WriteFile(tokenFile, []byte("pod-token-one"), 0o600)).To(Succeed())
 	})
@@ -105,6 +117,37 @@ var _ = Describe("Identities", func() {
 		Entry("missing", func() { Expect(os.Remove(tokenFile)).To(Succeed()) }),
 		Entry("empty", func() { Expect(os.WriteFile(tokenFile, nil, 0o600)).To(Succeed()) }),
 	)
+
+	It("gives up on an agent that accepts the request and never answers", func() {
+		previous := hubTimeout
+		hubTimeout = 100 * time.Millisecond
+		DeferCleanup(func() { hubTimeout = previous })
+		hang = true
+		setPodIdentity()
+		m, err := Identities(getenv)
+		Expect(err).NotTo(HaveOccurred())
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := m[IdentityPodIdentity].Retrieve(context.Background())
+			done <- err
+		}()
+		Eventually(done).WithTimeout(5 * time.Second).Should(Receive(HaveOccurred()))
+	})
+
+	It("refreshes credentials that expire within a minute", func() {
+		expiresIn = 30 * time.Second
+		setPodIdentity()
+		m, err := Identities(getenv)
+		Expect(err).NotTo(HaveOccurred())
+		for range 2 {
+			_, err = m[IdentityPodIdentity].Retrieve(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(authSeen).To(HaveLen(2))
+	})
 
 	It("builds only irsa from the IRSA variables and AWS_REGION", func() {
 		setIRSA()
