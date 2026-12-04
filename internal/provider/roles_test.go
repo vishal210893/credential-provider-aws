@@ -28,12 +28,22 @@ var _ = Describe("Settings.allows", func() {
 		Entry("different ARN without a placeholder", fixed, "arn:aws:iam::222222222222:role/fixed2", "spoke-b", false),
 		Entry("cluster with a dot is literal", templated, "arn:aws:iam::222222222222:role/vela-axb", "a.b", false),
 		Entry("cluster with a dot matches itself", templated, "arn:aws:iam::222222222222:role/vela-a.b", "a.b", true),
-		Entry("cluster with a star is literal", templated, "arn:aws:iam::222222222222:role/vela-abc", "a*", false),
+		Entry("cluster with a star is refused", templated, "arn:aws:iam::222222222222:role/vela-a*", "a*", false),
+		Entry("bare placeholder entry with a full ARN as cluster", "{cluster}", "arn:aws:iam::999999999999:role/evil", "arn:aws:iam::999999999999:role/evil", false),
+		Entry("cluster with a slash", templated, "arn:aws:iam::222222222222:role/vela-x/admin", "x/admin", false),
+		Entry("cluster that is the placeholder", templated, templated, "{cluster}", false),
+		Entry("cluster with a space", templated, "arn:aws:iam::222222222222:role/vela-a b", "a b", false),
+		Entry("cluster with a colon", templated, "arn:aws:iam::222222222222:role/vela-a:b", "a:b", false),
+		Entry("cluster with underscore, dot and dash", templated, "arn:aws:iam::222222222222:role/vela-spoke_1.eu-west", "spoke_1.eu-west", true),
 		Entry("empty role ARN", templated, "", "spoke-b", false),
 		Entry("empty role ARN against a fixed entry", fixed, "", "spoke-b", false),
 		Entry("placeholder entry with an empty cluster", templated, "arn:aws:iam::222222222222:role/vela-", "", false),
 		Entry("fixed entry with an empty cluster", fixed, fixed, "", true),
 	)
+
+	It("refuses everything when AllowedRoles is nil", func() {
+		Expect(Settings{}.allows("arn:aws:iam::222222222222:role/vela-spoke-b", "spoke-b")).To(BeFalse())
+	})
 
 	It("allows a role matching any entry in the list", func() {
 		s := Settings{AllowedRoles: []string{fixed, templated}}

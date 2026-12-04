@@ -12,30 +12,35 @@ import (
 )
 
 var _ = Describe("awsError", func() {
+	// Exactly one kind is true: {IsPermissionDenied, IsInvalidConfig, IsUnavailable}.
+	denied := []bool{true, false, false}
+	invalid := []bool{false, true, false}
+	unavailable := []bool{false, false, true}
+
 	apiErr := func(code string) error {
 		return &smithy.GenericAPIError{Code: code, Message: "boom"}
 	}
 
 	DescribeTable("maps AWS errors to SDK error kinds",
-		func(err error, is func(error) bool, text string) {
+		func(err error, kind []bool, text string) {
 			got := awsError("sts:AssumeRole", err)
-			Expect(is(got)).To(BeTrue())
 			Expect(got).To(MatchError(text))
+			Expect([]bool{sdk.IsPermissionDenied(got), sdk.IsInvalidConfig(got), sdk.IsUnavailable(got)}).To(Equal(kind))
 		},
-		Entry("AccessDenied", apiErr("AccessDenied"), sdk.IsPermissionDenied, "sts:AssumeRole: AccessDenied: boom"),
-		Entry("AccessDeniedException", apiErr("AccessDeniedException"), sdk.IsPermissionDenied, "sts:AssumeRole: AccessDeniedException: boom"),
-		Entry("UnauthorizedOperation", apiErr("UnauthorizedOperation"), sdk.IsPermissionDenied, "sts:AssumeRole: UnauthorizedOperation: boom"),
-		Entry("ValidationError", apiErr("ValidationError"), sdk.IsInvalidConfig, "sts:AssumeRole: ValidationError: boom"),
-		Entry("InvalidParameterException", apiErr("InvalidParameterException"), sdk.IsInvalidConfig, "sts:AssumeRole: InvalidParameterException: boom"),
-		Entry("MalformedPolicyDocument", apiErr("MalformedPolicyDocument"), sdk.IsInvalidConfig, "sts:AssumeRole: MalformedPolicyDocument: boom"),
-		Entry("ResourceNotFoundException", apiErr("ResourceNotFoundException"), sdk.IsInvalidConfig, "sts:AssumeRole: ResourceNotFoundException: boom"),
-		Entry("Throttling", apiErr("Throttling"), sdk.IsUnavailable, "sts:AssumeRole: Throttling: boom"),
-		Entry("ServiceUnavailable", apiErr("ServiceUnavailable"), sdk.IsUnavailable, "sts:AssumeRole: ServiceUnavailable: boom"),
-		Entry("InternalFailure", apiErr("InternalFailure"), sdk.IsUnavailable, "sts:AssumeRole: InternalFailure: boom"),
-		Entry("an unknown code", apiErr("SomethingNew"), sdk.IsUnavailable, "sts:AssumeRole: SomethingNew: boom"),
-		Entry("context.DeadlineExceeded", context.DeadlineExceeded, sdk.IsUnavailable, "sts:AssumeRole: context deadline exceeded"),
-		Entry("a plain error", errors.New("dial tcp: timeout"), sdk.IsUnavailable, "sts:AssumeRole: dial tcp: timeout"),
-		Entry("a wrapped API error maps by its code", fmt.Errorf("operation error STS: %w", apiErr("AccessDenied")), sdk.IsPermissionDenied, "sts:AssumeRole: AccessDenied: boom"),
+		Entry("AccessDenied", apiErr("AccessDenied"), denied, "sts:AssumeRole: AccessDenied: boom"),
+		Entry("AccessDeniedException", apiErr("AccessDeniedException"), denied, "sts:AssumeRole: AccessDeniedException: boom"),
+		Entry("UnauthorizedOperation", apiErr("UnauthorizedOperation"), denied, "sts:AssumeRole: UnauthorizedOperation: boom"),
+		Entry("ValidationError", apiErr("ValidationError"), invalid, "sts:AssumeRole: ValidationError: boom"),
+		Entry("InvalidParameterException", apiErr("InvalidParameterException"), invalid, "sts:AssumeRole: InvalidParameterException: boom"),
+		Entry("MalformedPolicyDocument", apiErr("MalformedPolicyDocument"), invalid, "sts:AssumeRole: MalformedPolicyDocument: boom"),
+		Entry("ResourceNotFoundException", apiErr("ResourceNotFoundException"), invalid, "sts:AssumeRole: ResourceNotFoundException: boom"),
+		Entry("Throttling", apiErr("Throttling"), unavailable, "sts:AssumeRole: Throttling: boom"),
+		Entry("ServiceUnavailable", apiErr("ServiceUnavailable"), unavailable, "sts:AssumeRole: ServiceUnavailable: boom"),
+		Entry("InternalFailure", apiErr("InternalFailure"), unavailable, "sts:AssumeRole: InternalFailure: boom"),
+		Entry("an unknown code", apiErr("SomethingNew"), unavailable, "sts:AssumeRole: SomethingNew: boom"),
+		Entry("context.DeadlineExceeded", context.DeadlineExceeded, unavailable, "sts:AssumeRole: context deadline exceeded"),
+		Entry("a plain error", errors.New("dial tcp: timeout"), unavailable, "sts:AssumeRole: dial tcp: timeout"),
+		Entry("a wrapped API error maps by its code", fmt.Errorf("operation error STS: %w", apiErr("AccessDenied")), denied, "sts:AssumeRole: AccessDenied: boom"),
 	)
 
 	It("returns nil for a nil error", func() {

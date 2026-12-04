@@ -9,8 +9,10 @@ func (s Settings) allows(roleArn, cluster string) bool {
 	if roleArn == "" {
 		return false
 	}
+	// The cluster name is filled into an ARN, so it may not change the ARN's structure.
+	safeCluster := cluster != "" && strings.Trim(cluster, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") == ""
 	for _, entry := range s.AllowedRoles {
-		if cluster == "" && strings.Contains(entry, clusterPlaceholder) {
+		if !safeCluster && strings.Contains(entry, clusterPlaceholder) {
 			continue
 		}
 		if strings.ReplaceAll(entry, clusterPlaceholder, cluster) == roleArn {
