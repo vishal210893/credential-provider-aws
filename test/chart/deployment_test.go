@@ -75,7 +75,7 @@ var _ = Describe("Deployment", func() {
 		func(values, want string) {
 			Expect(container(minimal + values).Image).To(Equal(want))
 		},
-		Entry("the chart's appVersion by default", "", "vishal210893/credential-provider-aws:0.1.0"),
+		Entry("the chart's appVersion by default", "", "vishal210893/credential-provider-aws:v0.1.0"),
 		Entry("image.tag when set", "image:\n  tag: v9\n", "vishal210893/credential-provider-aws:v9"),
 	)
 

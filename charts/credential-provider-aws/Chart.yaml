@@ -3,4 +3,4 @@ name: credential-provider-aws
 description: Gives cluster-gateway short-lived access to EKS clusters through AWS IAM roles.
 type: application
 version: 0.1.0
-appVersion: "0.1.0"
+appVersion: "v0.1.0"
