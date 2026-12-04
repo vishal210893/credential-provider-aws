@@ -7,6 +7,7 @@ replace github.com/oam-dev/cluster-gateway/credential-providers => github.com/gu
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/service/eks v1.106.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
 	github.com/aws/smithy-go v1.28.13
 	github.com/oam-dev/cluster-gateway/credential-providers v0.0.0-00010101000000-000000000000
