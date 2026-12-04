@@ -1,0 +1,70 @@
+image:
+  # Image repository of the provider.
+  repository: vishal210893/credential-provider-aws
+  # Image tag; empty uses the chart's appVersion.
+  tag: ""
+  # When the kubelet pulls the image.
+  pullPolicy: IfNotPresent
+# Secrets used to pull the image from a private registry.
+imagePullSecrets: []
+
+gateway:
+  # Where cluster-gateway reads cluster Secrets; must be the release namespace.
+  secretNamespace: vela-system
+  # ServiceAccount cluster-gateway runs as: the only caller the provider accepts.
+  serviceAccount: kubevela-cluster-gateway
+
+# Number of pods; only the leader is ready, so more than 1 leaves the Deployment looking degraded.
+replicas: 1
+
+leaderElection:
+  # How long a Lease is valid before another pod may take it.
+  leaseDuration: 15s
+  # How long the leader keeps trying to renew before it gives the Lease up.
+  renewDeadline: 10s
+  # How often a pod retries to take or renew the Lease.
+  retryPeriod: 2s
+
+# Required: at least one IAM role ARN the provider may assume; may contain {cluster}.
+allowedRoles: []
+# podIdentity or irsa; empty means irsa when irsa.roleArn is set, else podIdentity.
+defaultIdentity: ""
+
+irsa:
+  # IAM role for IRSA; sets eks.amazonaws.com/role-arn on the ServiceAccount.
+  roleArn: ""
+
+serviceAccount:
+  # Extra annotations on the provider's ServiceAccount.
+  annotations: {}
+
+tls:
+  # Secret with tls.crt, tls.key and ca.crt; empty uses a self-signed certificate held in memory.
+  secretName: ""
+
+networkPolicy:
+  # Render a NetworkPolicy that limits who may reach the pods.
+  enabled: true
+  # Labels of the cluster-gateway pods; empty lets any pod in the release namespace call the gRPC port.
+  gatewayPodLabels: {}
+
+podDisruptionBudget:
+  # Render a PodDisruptionBudget (minAvailable 1) when replicas is above 1.
+  enabled: false
+
+# How often the leader checks that its cloud identity works.
+healthCheckInterval: 30s
+# Container resource requests and limits.
+resources: {}
+# Node labels the pods must be scheduled on.
+nodeSelector: {}
+# Tolerations for the pods.
+tolerations: []
+# Affinity rules for the pods.
+affinity: {}
+# Extra annotations on the pods.
+podAnnotations: {}
+# Extra environment variables for the container.
+extraEnv: []
+# Seconds the pod gets to stop and hand the Lease back.
+terminationGracePeriodSeconds: 30

@@ -1,0 +1,11 @@
+{{- $identity := .Values.defaultIdentity | default (ternary "irsa" "podIdentity" (not (empty .Values.irsa.roleArn))) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "credential-provider-aws.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "credential-provider-aws.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- dict "allowedRoles" .Values.allowedRoles "defaultIdentity" $identity | toYaml | nindent 4 }}
