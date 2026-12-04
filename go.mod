@@ -5,6 +5,7 @@ go 1.27.1
 replace github.com/oam-dev/cluster-gateway/credential-providers => github.com/guidewire-oss/cluster-gateway/credential-providers v0.0.0-20261204052232-7c850176ad03
 
 require (
+	github.com/aws/smithy-go v1.28.13
 	github.com/oam-dev/cluster-gateway/credential-providers v0.0.0-00010101000000-000000000000
 	github.com/onsi/ginkgo/v2 v2.32.1
 	github.com/onsi/gomega v1.43.0
