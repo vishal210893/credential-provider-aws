@@ -1,0 +1,23 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@v4
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - run: CGO_ENABLED=0 go test ./...
+      - run: make chart-lint
+      - run: docker build -t credential-provider-aws:ci .

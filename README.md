@@ -154,6 +154,148 @@ A spoke role can also be shared by several clusters of one account. Its trust po
 }
 ```
 
+## Install with Helm
+
+The chart is in `charts/credential-provider-aws`. It has not been installed on a real cluster yet, and the image it points at by default (`vishal210893/credential-provider-aws`) has not been built or published. Until it is, build and push the image yourself and set `image.repository` and `image.tag` to it.
+
+### Prerequisites
+
+- A hub EKS cluster running cluster-gateway with credential provider support.
+- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace.
+- The name of the ServiceAccount cluster-gateway runs under. See [The gateway's ServiceAccount](#the-gateways-serviceaccount).
+- The IAM roles from [IAM setup](#iam-setup).
+- Helm 3 or later.
+
+### Binding the identity
+
+The chart creates the ServiceAccount `credential-provider-aws` in the install namespace. Bind the hub role to it in one of two ways:
+
+- **EKS Pod Identity.** Create a Pod Identity association for the ServiceAccount `credential-provider-aws` in the install namespace, pointing at the hub role. The chart does not create it.
+- **IRSA.** Set `irsa.roleArn` to the hub role. The chart adds the `eks.amazonaws.com/role-arn` annotation to the ServiceAccount.
+
+### A minimal values file
+
+```yaml
+gateway:
+  secretNamespace: vela-system
+  serviceAccount: kubevela-cluster-gateway
+allowedRoles:
+  - arn:aws:iam::222222222222:role/vela-{cluster}
+```
+
+For IRSA, add:
+
+```yaml
+irsa:
+  roleArn: arn:aws:iam::111111111111:role/vela-credential-provider
+```
+
+### Installing
+
+```
+helm install credential-provider-aws charts/credential-provider-aws -n vela-system -f values.yaml
+```
+
+The chart refuses to render, with a message naming the value, when `gateway.secretNamespace` is not the release namespace, `gateway.serviceAccount` is empty, `allowedRoles` is empty or has an entry the provider would refuse at start-up (the same rules as in [Settings file](#settings-file)), `defaultIdentity` is not `podIdentity`, `irsa` or empty, or `replicas` is not a whole number of at least 1.
+
+### Checking the install
+
+```
+kubectl -n vela-system get pods -l app.kubernetes.io/name=credential-provider-aws
+kubectl -n vela-system get secret cluster-credential-provider-aws
+```
+
+The leader is the pod that is ready. Other pods are standbys and stay not ready on purpose. Once the leader has started, it writes the registration Secret `cluster-credential-provider-aws`, which tells cluster-gateway where the provider is and which config schema it accepts.
+
+### Values
+
+| Value | Default | Meaning |
+|---|---|---|
+| `image.repository` | `vishal210893/credential-provider-aws` | Image repository. |
+| `image.tag` | `""` | Image tag. Empty uses the chart's `appVersion`. |
+| `image.pullPolicy` | `IfNotPresent` | When the kubelet pulls the image. |
+| `imagePullSecrets` | `[]` | Secrets used to pull the image from a private registry. |
+| `gateway.secretNamespace` | `vela-system` | Where cluster-gateway reads cluster Secrets. Must equal the release namespace. |
+| `gateway.serviceAccount` | `kubevela-cluster-gateway` | The ServiceAccount cluster-gateway runs under; the only caller the provider accepts. |
+| `replicas` | `1` | Number of pods. See [Replicas](#replicas). |
+| `leaderElection.leaseDuration` | `15s` | How long a Lease is valid before another pod may take it. |
+| `leaderElection.renewDeadline` | `10s` | How long the leader keeps trying to renew before it gives the Lease up. |
+| `leaderElection.retryPeriod` | `2s` | How often a pod tries to take or renew the Lease. |
+| `allowedRoles` | `[]` | Required. The role ARNs a config may name; `{cluster}` is allowed. Written to the settings file. |
+| `defaultIdentity` | `""` | `podIdentity`, `irsa` or empty. See [Default identity](#default-identity). |
+| `irsa.roleArn` | `""` | Hub role for IRSA. Sets the `eks.amazonaws.com/role-arn` annotation on the ServiceAccount. |
+| `serviceAccount.annotations` | `{}` | Extra annotations on the provider's ServiceAccount. |
+| `tls.secretName` | `""` | A Secret with the keys `tls.crt`, `tls.key` and `ca.crt`, mounted at `/etc/credential-provider-aws-tls`. Empty uses a self-signed certificate held in memory. |
+| `networkPolicy.enabled` | `true` | Render a NetworkPolicy for the pods. See [Network policy](#network-policy). |
+| `networkPolicy.gatewayPodLabels` | `{}` | Labels of the cluster-gateway pods allowed to call the gRPC port. Empty allows any pod in the release namespace. |
+| `podDisruptionBudget.enabled` | `false` | Render a PodDisruptionBudget with `minAvailable: 1` when `replicas` is above 1. See [Disruption budget](#disruption-budget). |
+| `healthCheckInterval` | `30s` | How often the leader checks that its cloud identity works. |
+| `resources` | `{}` | Container resource requests and limits. |
+| `nodeSelector` | `{}` | Node labels the pods must be scheduled on. |
+| `tolerations` | `[]` | Tolerations for the pods. |
+| `affinity` | `{}` | Affinity rules for the pods. |
+| `podAnnotations` | `{}` | Extra annotations on the pods. |
+| `extraEnv` | `[]` | Extra environment variables for the container. |
+| `terminationGracePeriodSeconds` | `30` | Seconds a pod gets to stop and hand the Lease back. |
+
+The provider name (`aws`), the ports (8443 for gRPC, 8081 for health), the settings file path and the resource names (`credential-provider-aws`) are fixed.
+
+### Changing the allowlist
+
+Edit `allowedRoles` and run `helm upgrade` with the same values file. The settings are in a ConfigMap whose checksum is on the pod template, so the pods restart and read the new list.
+
+### Replicas
+
+The chart runs one pod by default. Leader election still runs; when the pod dies, Kubernetes starts a new one in about the time a standby would take to win the Lease (15 seconds by default).
+
+`replicas: 2` works, but a standby is never ready, so Kubernetes never counts the Deployment as `Available`. In practice that means: `helm install --wait`, `helm upgrade --wait` and `kubectl rollout status` time out, so do not use them; Argo CD, Flux and similar tools show the release as degraded although it works as intended.
+
+### Upgrades
+
+The Deployment uses the `Recreate` strategy: the old pods stop before the new ones start. A rolling update would never finish, because a new pod cannot become ready while the old leader holds the Lease. During the few seconds the provider is down, cluster-gateway serves the credentials it has cached; a spoke with nothing cached fails until the new leader is ready.
+
+### Disruption budget
+
+The chart renders no PodDisruptionBudget by default. Only the leader is ever ready, so a budget of `minAvailable: 1` never lets the leader be evicted, and draining its node hangs until someone deletes the pod by hand. Set `podDisruptionBudget.enabled: true` if you want the budget and accept that.
+
+The reasoning in this and the two sections above comes from how Kubernetes counts ready pods. It has not been tried on a cluster.
+
+### Default identity
+
+When `defaultIdentity` is empty, the chart writes `irsa` to the settings file if `irsa.roleArn` is set, and `podIdentity` otherwise. The provider does not start when its default identity is one the pod does not have, so set `defaultIdentity` yourself when you bind IRSA through `serviceAccount.annotations` instead of `irsa.roleArn`, or when the pod has both identities and you want IRSA as the default.
+
+### The gateway's ServiceAccount
+
+`gateway.serviceAccount` must be the ServiceAccount cluster-gateway really runs under. With a wrong name, every call from cluster-gateway fails the caller check. Find the name with:
+
+```
+kubectl -n <namespace> get deploy <gateway deployment> -o jsonpath='{.spec.template.spec.serviceAccountName}'
+```
+
+### Clusters that enforce owner-reference permissions
+
+The registration Secret is owned by the provider's Deployment. Clusters that enforce owner-reference permissions (OpenShift, for example, or any cluster with the `OwnerReferencesPermissionEnforcement` admission plugin) require `delete` on an object to set its owner references. The chart does not grant `delete` on the registration Secret; on such clusters, add a Role and RoleBinding that grant `delete` on the Secret `cluster-credential-provider-aws` to the ServiceAccount `credential-provider-aws`.
+
+### Network policy
+
+With `networkPolicy.enabled: true` (the default), the pods accept traffic only on two ports: the gRPC port 8443 from pods in the release namespace, and the health port 8081 from anywhere, for the kubelet's probes. To allow only cluster-gateway on the gRPC port, set `networkPolicy.gatewayPodLabels` to labels that select its pods, for example:
+
+```yaml
+networkPolicy:
+  gatewayPodLabels:
+    app.kubernetes.io/name: cluster-gateway
+```
+
+Check the labels on your gateway pods; the example is not necessarily what your installation uses. The policy has no effect unless the cluster's network plugin enforces NetworkPolicies.
+
+### Uninstalling
+
+```
+helm uninstall credential-provider-aws -n vela-system
+```
+
+This removes everything the chart created, including the Deployment. Kubernetes then removes the registration Secret `cluster-credential-provider-aws`, because the Deployment owns it. The Lease `credential-provider-aws` is not owned by anything and stays until you delete it. The IAM roles and any Pod Identity association are not touched.
+
 ## Errors
 
 Errors returned for AWS calls name the operation and, when AWS sent one, the request ID, for example `sts:AssumeRole: AccessDenied: ... (request ID 0c6b7f1e-...)`. They never contain keys, session tokens or bearer tokens.
@@ -173,7 +315,10 @@ The remaining flags come from the SDK: `--namespace`, `--listen-address`, `--hea
 ## Limits
 
 - It has not yet been run against real AWS. The tests use fakes and a local HTTP server.
-- There is no Helm chart yet.
+- There is a Helm chart, but it has not been installed on a real cluster. Its specs only render it with `helm template`.
+- The image has not been built or published, so the chart's default `image.repository` does not exist yet.
+- The CI and release workflows in `.github/workflows` have not run yet.
+- The reasons for one replica, `Recreate` and no disruption budget by default come from how Kubernetes counts ready pods and have not been tried on a cluster.
 - AWS endpoint overrides from the environment (`AWS_ENDPOINT_URL`, `AWS_ENDPOINT_URL_*`, `AWS_CA_BUNDLE`) are not read. The provider's STS and EKS calls go to the regional endpoints of the config's `region`. The IRSA token exchange goes to the regional STS endpoint of `AWS_REGION` from the pod.
 - The settings file, including the allowlist, is read only at start-up. Restart the pod after changing it.
 - A cluster name used with a `{cluster}` allowlist entry may only contain letters, digits, `.`, `_` and `-`.
@@ -194,10 +339,14 @@ Requires Go 1.27.
 
 ```
 make build   # bin/credential-provider-aws
-make test    # all specs (Ginkgo), CGO_ENABLED=0
-make lint    # go vet and gofmt
-make image   # docker build -t credential-provider-aws:dev .
+make test        # all specs (Ginkgo), CGO_ENABLED=0, including the chart specs
+make lint        # go vet and gofmt
+make image       # docker build -t credential-provider-aws:dev .
+make chart-lint  # helm lint on the chart
+make chart-test  # only the chart specs
 ```
+
+The chart specs run `helm template` and fail when `helm` is not on the PATH.
 
 The image is built from `golang:1.27` and runs on `gcr.io/distroless/static:nonroot` as the numeric user `65532:65532`, so `runAsNonRoot: true` works without `runAsUser`.
 
