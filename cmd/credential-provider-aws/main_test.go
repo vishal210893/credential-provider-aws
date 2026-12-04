@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/pflag"
 
 	"github.com/vishal210893/credential-provider-aws/internal/provider"
 )
@@ -82,7 +84,7 @@ var _ = Describe("build", func() {
 		setPodIdentity()
 		settings = writeSettings("allowedRoles:\n- arn:aws:iam::222222222222:role/vela-{cluster}\ndefaultIdentity: irsa\n")
 		_, _, err := build(args(), getenv)
-		Expect(err).To(MatchError(ContainSubstring("irsa")))
+		Expect(err).To(MatchError("defaultIdentity irsa is not available in this pod (available: podIdentity)"))
 	})
 
 	It("returns the error from provider.Identities when no identity is in the environment", func() {
@@ -90,6 +92,20 @@ var _ = Describe("build", func() {
 		Expect(wantErr).To(HaveOccurred())
 		_, _, err := build(args(), getenv)
 		Expect(err).To(MatchError(wantErr.Error()))
+	})
+
+	It("returns only the usage for --help", func() {
+		_, _, err := build([]string{"--help"}, getenv)
+		Expect(errors.Is(err, pflag.ErrHelp)).To(BeTrue())
+		Expect(err.Error()).To(HavePrefix("      --advertise-address"))
+		Expect(err.Error()).To(ContainSubstring("--config-file"))
+		Expect(err.Error()).NotTo(ContainSubstring("help requested"))
+	})
+
+	It("refuses a stray positional argument, naming the first one", func() {
+		setPodIdentity()
+		_, _, err := build(args("extra", "more"), getenv)
+		Expect(err).To(MatchError(`unexpected argument "extra"`))
 	})
 
 	It("refuses an unknown flag", func() {

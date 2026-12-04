@@ -22,7 +22,7 @@ import (
 func main() {
 	p, o, err := build(os.Args[1:], os.Getenv)
 	if errors.Is(err, pflag.ErrHelp) {
-		fmt.Println(err)
+		fmt.Print(err)
 		return
 	}
 	if err != nil {
@@ -48,9 +48,12 @@ func build(args []string, getenv func(string) string) (sdk.Provider, sdk.Options
 	sdk.BindFlags(fs, &o)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			return nil, sdk.Options{}, fmt.Errorf("%w\n%s", err, fs.FlagUsages())
+			return nil, sdk.Options{}, usage(fs.FlagUsages())
 		}
 		return nil, sdk.Options{}, err
+	}
+	if fs.NArg() > 0 {
+		return nil, sdk.Options{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	if configFile == "" {
 		return nil, sdk.Options{}, errors.New("--config-file is required")
@@ -70,3 +73,9 @@ func build(args []string, getenv func(string) string) (sdk.Provider, sdk.Options
 	o.ExtraRegistrationData = map[string]string{"identities": strings.Join(names, ",")}
 	return provider.New(settings, identities, provider.NewClients(), clock.RealClock{}), o, nil
 }
+
+// usage is the error build returns for --help: its text is the flag usage only, and it is pflag.ErrHelp.
+type usage string
+
+func (u usage) Error() string      { return string(u) }
+func (usage) Is(target error) bool { return target == pflag.ErrHelp }
