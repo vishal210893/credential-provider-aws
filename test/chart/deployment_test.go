@@ -1,0 +1,279 @@
+/*
+Copyright 2026 The KubeVela Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package chart_test
+
+import (
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+)
+
+const (
+	tlsDir      = "/etc/credential-provider-aws/tls"
+	checksumKey = "checksum/config"
+)
+
+func deployment(values string) appsv1.Deployment {
+	GinkgoHelper()
+	return as[appsv1.Deployment](renderOK(name, values).one("Deployment", name))
+}
+
+func container(values string) corev1.Container {
+	GinkgoHelper()
+	containers := deployment(values).Spec.Template.Spec.Containers
+	Expect(containers).To(HaveLen(1))
+	return containers[0]
+}
+
+var defaultArgs = []string{
+	"--config-file=/etc/credential-provider-aws/config.yaml",
+	"--name=aws",
+	"--namespace=vela-system",
+	"--allowed-caller=system:serviceaccount:vela-system:kubevela-cluster-gateway",
+	"--deployment-name=credential-provider-aws",
+	"--leader-elect-lease-duration=15s",
+	"--leader-elect-renew-deadline=10s",
+	"--leader-elect-retry-period=2s",
+	"--health-check-interval=30s",
+}
+
+var _ = Describe("Deployment", func() {
+	It("runs one replica with Recreate under the provider's ServiceAccount", func() {
+		d := deployment(minimal)
+		Expect(d.Name).To(Equal(name))
+		Expect(d.Namespace).To(Equal("vela-system"))
+		Expect(d.Spec.Replicas).To(Equal(ptrTo(int32(1))))
+		Expect(d.Spec.Strategy.Type).To(Equal(appsv1.RecreateDeploymentStrategyType))
+		Expect(d.Spec.Strategy.RollingUpdate).To(BeNil())
+		Expect(d.Spec.Selector.MatchLabels).To(Equal(selectorLabels(name)))
+		for k, v := range selectorLabels(name) {
+			Expect(d.Spec.Template.Labels).To(HaveKeyWithValue(k, v))
+		}
+		Expect(d.Spec.Template.Spec.ServiceAccountName).To(Equal(name))
+		Expect(d.Spec.Template.Spec.TerminationGracePeriodSeconds).To(Equal(ptrTo(int64(30))))
+	})
+
+	DescribeTable("image",
+		func(values, want string) {
+			Expect(container(minimal + values).Image).To(Equal(want))
+		},
+		Entry("the chart's appVersion by default", "", "vishal210893/credential-provider-aws:0.1.0"),
+		Entry("image.tag when set", "image:\n  tag: v9\n", "vishal210893/credential-provider-aws:v9"),
+	)
+
+	It("passes exactly the default arguments", func() {
+		c := container(minimal)
+		Expect(c.Command).To(BeEmpty())
+		Expect(c.Args).To(Equal(defaultArgs))
+	})
+
+	It("uses the release namespace and the gateway's ServiceAccount", func() {
+		values := minimal + "gateway:\n  secretNamespace: hub-system\n  serviceAccount: cluster-gateway\n"
+		objs, err := render(name, "hub-system", values)
+		Expect(err).NotTo(HaveOccurred())
+		args := as[appsv1.Deployment](objs.one("Deployment", name)).Spec.Template.Spec.Containers[0].Args
+		Expect(args).To(ContainElements(
+			"--namespace=hub-system",
+			"--allowed-caller=system:serviceaccount:hub-system:cluster-gateway",
+		))
+		Expect(args).NotTo(ContainElement(ContainSubstring("vela-system")))
+	})
+
+	It("passes the leader election values and the health check interval", func() {
+		values := minimal + "leaderElection:\n  leaseDuration: 60s\n  renewDeadline: 40s\n  retryPeriod: 5s\nhealthCheckInterval: 1m\n"
+		Expect(container(values).Args).To(ContainElements(
+			"--leader-elect-lease-duration=60s",
+			"--leader-elect-renew-deadline=40s",
+			"--leader-elect-retry-period=5s",
+			"--health-check-interval=1m",
+		))
+	})
+
+	DescribeTable("environment",
+		func(values string, want []corev1.EnvVar) {
+			Expect(container(minimal + values).Env).To(Equal(want))
+		},
+		Entry("POD_NAME from the pod's name", "", []corev1.EnvVar{podName()}),
+		Entry("extraEnv appended", "extraEnv:\n  - name: AWS_REGION\n    value: eu-west-1\n",
+			[]corev1.EnvVar{podName(), {Name: "AWS_REGION", Value: "eu-west-1"}}),
+	)
+
+	It("exposes the gRPC and health ports", func() {
+		Expect(container(minimal).Ports).To(Equal([]corev1.ContainerPort{
+			{Name: "grpc", ContainerPort: 8443, Protocol: corev1.ProtocolTCP},
+			{Name: "health", ContainerPort: 8081, Protocol: corev1.ProtocolTCP},
+		}))
+	})
+
+	It("is ready through gRPC health and alive through TCP on the health port", func() {
+		c := container(minimal)
+		Expect(c.ReadinessProbe).NotTo(BeNil())
+		Expect(c.ReadinessProbe.ProbeHandler).To(Equal(corev1.ProbeHandler{GRPC: &corev1.GRPCAction{Port: 8081}}))
+		Expect(c.LivenessProbe).NotTo(BeNil())
+		Expect(c.LivenessProbe.GRPC).To(BeNil())
+		Expect(c.LivenessProbe.TCPSocket).NotTo(BeNil())
+		Expect(c.LivenessProbe.TCPSocket.Port.IntValue()).To(Equal(8081))
+	})
+
+	It("runs locked down", func() {
+		Expect(container(minimal).SecurityContext).To(Equal(&corev1.SecurityContext{
+			RunAsNonRoot:             ptrTo(true),
+			RunAsUser:                ptrTo(int64(65532)),
+			RunAsGroup:               ptrTo(int64(65532)),
+			AllowPrivilegeEscalation: ptrTo(false),
+			ReadOnlyRootFilesystem:   ptrTo(true),
+			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		}))
+	})
+
+	It("mounts the settings ConfigMap read-only", func() {
+		d := deployment(minimal)
+		Expect(d.Spec.Template.Spec.Volumes).To(ConsistOf(corev1.Volume{
+			Name:         "config",
+			VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}}},
+		}))
+		Expect(d.Spec.Template.Spec.Containers[0].VolumeMounts).To(ConsistOf(
+			corev1.VolumeMount{Name: "config", MountPath: "/etc/credential-provider-aws", ReadOnly: true},
+		))
+	})
+
+	Describe("checksum/config", func() {
+		checksum := func(values string) string {
+			GinkgoHelper()
+			annotations := deployment(values).Spec.Template.Annotations
+			Expect(annotations).To(HaveKey(checksumKey))
+			Expect(annotations[checksumKey]).NotTo(BeEmpty())
+			return annotations[checksumKey]
+		}
+
+		It("is the same for the same values", func() {
+			Expect(checksum(minimal)).To(Equal(checksum(minimal)))
+		})
+
+		It("changes with the allowlist", func() {
+			other := "allowedRoles:\n  - arn:aws:iam::444444444444:role/other\n"
+			Expect(checksum(other)).NotTo(Equal(checksum(minimal)))
+		})
+
+		It("sits next to podAnnotations", func() {
+			annotations := deployment(minimal + "podAnnotations:\n  team: platform\n").Spec.Template.Annotations
+			Expect(annotations).To(HaveKeyWithValue("team", "platform"))
+			Expect(annotations).To(HaveKey(checksumKey))
+		})
+	})
+
+	Describe("TLS", func() {
+		tlsArgs := []string{
+			"--tls-cert-file=" + tlsDir + "/tls.crt",
+			"--tls-key-file=" + tlsDir + "/tls.key",
+			"--tls-ca-file=" + tlsDir + "/ca.crt",
+		}
+
+		It("mounts the Secret and passes the three files when tls.secretName is set", func() {
+			d := deployment(minimal + "tls:\n  secretName: provider-tls\n")
+			c := d.Spec.Template.Spec.Containers[0]
+			Expect(c.Args).To(Equal(append(append([]string{}, defaultArgs...), tlsArgs...)))
+			Expect(d.Spec.Template.Spec.Volumes).To(ContainElement(corev1.Volume{
+				Name:         "tls",
+				VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: "provider-tls"}},
+			}))
+			Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "tls", MountPath: tlsDir, ReadOnly: true}))
+		})
+
+		It("has neither the flags nor the mount without it", func() {
+			d := deployment(minimal)
+			c := d.Spec.Template.Spec.Containers[0]
+			Expect(c.Args).NotTo(ContainElement(HavePrefix("--tls-")))
+			for _, m := range c.VolumeMounts {
+				Expect(m.MountPath).NotTo(Equal(tlsDir))
+			}
+			for _, v := range d.Spec.Template.Spec.Volumes {
+				Expect(v.Secret).To(BeNil())
+			}
+		})
+	})
+
+	It("runs two replicas with replicas 2", func() {
+		Expect(deployment(minimal + "replicas: 2\n").Spec.Replicas).To(Equal(ptrTo(int32(2))))
+	})
+
+	It("passes scheduling, resources and pull secrets through", func() {
+		values := minimal + `resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: platform
+    effect: NoSchedule
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: zone
+              operator: In
+              values: [a]
+imagePullSecrets:
+  - name: registry
+`
+		pod := deployment(values).Spec.Template.Spec
+		requests := pod.Containers[0].Resources.Requests
+		Expect(requests).To(HaveLen(2))
+		Expect(requests.Cpu().Cmp(resource.MustParse("10m"))).To(BeZero())
+		Expect(requests.Memory().Cmp(resource.MustParse("32Mi"))).To(BeZero())
+		Expect(pod.NodeSelector).To(Equal(map[string]string{"kubernetes.io/os": "linux"}))
+		Expect(pod.Tolerations).To(Equal([]corev1.Toleration{
+			{Key: "dedicated", Operator: corev1.TolerationOpEqual, Value: "platform", Effect: corev1.TaintEffectNoSchedule},
+		}))
+		Expect(pod.Affinity).To(Equal(&corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{
+				{MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "zone", Operator: corev1.NodeSelectorOpIn, Values: []string{"a"}}}},
+			}},
+		}}))
+		Expect(pod.ImagePullSecrets).To(Equal([]corev1.LocalObjectReference{{Name: "registry"}}))
+	})
+})
+
+var _ = Describe("The default render", func() {
+	It("has exactly the expected kinds and names", func() {
+		clusterName := name + "-vela-system"
+		Expect(renderOK(name, minimal).kinds()).To(Equal([]string{
+			"ClusterRole/" + clusterName,
+			"ClusterRoleBinding/" + clusterName,
+			"ConfigMap/" + name,
+			"Deployment/" + name,
+			"NetworkPolicy/" + name,
+			"Role/" + name,
+			"RoleBinding/" + name,
+			"Service/" + name,
+			"ServiceAccount/" + name,
+		}))
+	})
+})
+
+func podName() corev1.EnvVar {
+	return corev1.EnvVar{Name: "POD_NAME", ValueFrom: &corev1.EnvVarSource{
+		FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"},
+	}}
+}

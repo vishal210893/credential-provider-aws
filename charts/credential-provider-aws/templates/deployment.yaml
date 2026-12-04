@@ -1,0 +1,117 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "credential-provider-aws.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "credential-provider-aws.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  {{- /* A standby is never ready, so a rolling update would never finish. */}}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "credential-provider-aws.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "credential-provider-aws.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "credential-provider-aws.name" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: provider
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --config-file=/etc/credential-provider-aws/config.yaml
+            - --name=aws
+            - --namespace={{ .Release.Namespace }}
+            - --allowed-caller=system:serviceaccount:{{ .Values.gateway.secretNamespace }}:{{ .Values.gateway.serviceAccount }}
+            - --deployment-name={{ include "credential-provider-aws.name" . }}
+            - --leader-elect-lease-duration={{ .Values.leaderElection.leaseDuration }}
+            - --leader-elect-renew-deadline={{ .Values.leaderElection.renewDeadline }}
+            - --leader-elect-retry-period={{ .Values.leaderElection.retryPeriod }}
+            - --health-check-interval={{ .Values.healthCheckInterval }}
+            {{- if .Values.tls.secretName }}
+            - --tls-cert-file=/etc/credential-provider-aws/tls/tls.crt
+            - --tls-key-file=/etc/credential-provider-aws/tls/tls.key
+            - --tls-ca-file=/etc/credential-provider-aws/tls/ca.crt
+            {{- end }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: grpc
+              containerPort: 8443
+              protocol: TCP
+            - name: health
+              containerPort: 8081
+              protocol: TCP
+          {{- /* Only the leader with a working identity is SERVING; a standby is NOT_SERVING on purpose, so liveness is TCP. */}}
+          readinessProbe:
+            grpc:
+              port: 8081
+          livenessProbe:
+            tcpSocket:
+              port: 8081
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/credential-provider-aws
+              readOnly: true
+            {{- if .Values.tls.secretName }}
+            - name: tls
+              mountPath: /etc/credential-provider-aws/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "credential-provider-aws.name" . }}
+        {{- if .Values.tls.secretName }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.secretName }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
