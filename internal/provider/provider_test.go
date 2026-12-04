@@ -233,6 +233,37 @@ var _ = Describe("Provider", func() {
 		})
 	})
 
+	Describe("a hub identity that fails to retrieve", func() {
+		describeCluster := func() error {
+			_, err := provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: cluster, ConfigJSON: configJSON()})
+			return err
+		}
+		getCred := func() error {
+			_, err := getCredential()
+			return err
+		}
+
+		DescribeTable("is Unavailable, names the identity and calls no AssumeRole",
+			func(call func() error, hubErr error) {
+				fake.Cluster = eksCluster(types.ClusterStatusActive)
+				identities[IdentityPodIdentity] = aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+					return aws.Credentials{}, hubErr
+				})
+				err := call()
+				Expect(sdk.IsUnavailable(err)).To(BeTrue())
+				Expect(sdk.IsPermissionDenied(err)).To(BeFalse())
+				Expect(err.Error()).To(HavePrefix("hub identity podIdentity: "))
+				Expect(fake.Calls()).To(BeEmpty())
+				Expect(fake.Presigns()).To(BeEmpty())
+				Expect(fake.Describes()).To(BeEmpty())
+			},
+			Entry("GetCredential, AccessDenied API error", getCred, &smithy.GenericAPIError{Code: "AccessDenied", Message: "Not authorized to perform sts:AssumeRoleWithWebIdentity"}),
+			Entry("GetCredential, plain error", getCred, errors.New("dial tcp: connection refused")),
+			Entry("DescribeCluster, AccessDenied API error", describeCluster, &smithy.GenericAPIError{Code: "AccessDenied", Message: "Not authorized to perform sts:AssumeRoleWithWebIdentity"}),
+			Entry("DescribeCluster, plain error", describeCluster, errors.New("dial tcp: connection refused")),
+		)
+	})
+
 	Describe("Check", func() {
 		It("passes when every identity source retrieves", func() {
 			Expect(provider().Check(ctx)).To(Succeed())

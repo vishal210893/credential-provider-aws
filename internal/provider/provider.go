@@ -71,7 +71,14 @@ func (p *Provider) session(ctx context.Context, configJSON []byte, cluster strin
 		}
 		return Config{}, nil, err
 	}
-	session, err := spokeSession(ctx, p.clients, p.identities[p.identity(cfg)], cfg, cluster)
+	// Retrieve the hub credentials here, so that a hub failure is not reported as the spoke
+	// role refusing: the STS client would otherwise surface it from AssumeRole.
+	name := p.identity(cfg)
+	hub := p.identities[name]
+	if _, err := hub.Retrieve(ctx); err != nil {
+		return Config{}, nil, sdk.Unavailable(fmt.Errorf("hub identity %s: %w", name, err))
+	}
+	session, err := spokeSession(ctx, p.clients, hub, cfg, cluster)
 	if err != nil {
 		return Config{}, nil, err
 	}
