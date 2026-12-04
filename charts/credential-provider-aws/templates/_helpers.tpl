@@ -31,12 +31,25 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not (kindIs "string" $role) }}
 {{- fail (printf "allowedRoles[%d] must be a string" $i) }}
 {{- end }}
+{{- if eq $role "" }}
+{{- fail (printf "allowedRoles[%d] is empty" $i) }}
+{{- end }}
+{{- if ne (trim $role) $role }}
+{{- fail (printf "allowedRoles[%d] has leading or trailing whitespace: %q" $i $role) }}
+{{- end }}
+{{- /* Same check as the binary's LoadSettings. */}}
+{{- if not (regexMatch "^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$" (replace "{cluster}" "x" $role)) }}
+{{- fail (printf "allowedRoles[%d] is not a role ARN: %q" $i $role) }}
+{{- end }}
 {{- end }}
 {{- if and $v.defaultIdentity (not (has $v.defaultIdentity (list "podIdentity" "irsa"))) }}
 {{- fail (printf "defaultIdentity (%v) must be podIdentity, irsa or empty" $v.defaultIdentity) }}
 {{- end }}
 {{- if not (or (kindIs "float64" $v.replicas) (kindIs "int64" $v.replicas)) }}
 {{- fail "replicas must be a number" }}
+{{- end }}
+{{- if ne (float64 $v.replicas) (floor $v.replicas) }}
+{{- fail "replicas must be a whole number" }}
 {{- end }}
 {{- if lt (float64 $v.replicas) 1.0 }}
 {{- fail "replicas must be at least 1" }}

@@ -37,19 +37,38 @@ var _ = Describe("render", func() {
 
 var _ = Describe("guards", func() {
 	DescribeTable("refuse to render and name the value",
-		func(namespace, values, value string) {
+		func(namespace, values, message string) {
 			objs, err := render(name, namespace, values)
-			Expect(err).To(MatchError(ContainSubstring(value)))
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(objs).To(BeEmpty())
 		},
-		Entry("release namespace differs from gateway.secretNamespace", "other", "", "gateway.secretNamespace"),
-		Entry("allowedRoles missing", "vela-system", "", "allowedRoles"),
-		Entry("allowedRoles empty", "vela-system", "allowedRoles: []\n", "allowedRoles"),
-		Entry("allowedRoles a string", "vela-system", "allowedRoles: \"arn:aws:iam::222222222222:role/vela-{cluster}\"\n", "allowedRoles"),
-		Entry("defaultIdentity unknown", "vela-system", minimal+"defaultIdentity: IRSA\n", "defaultIdentity"),
-		Entry("replicas 0", "vela-system", minimal+"replicas: 0\n", "replicas"),
-		Entry("replicas a string", "vela-system", minimal+"replicas: \"2\"\n", "replicas"),
-		Entry("gateway.serviceAccount empty", "vela-system", minimal+"gateway:\n  serviceAccount: \"\"\n", "gateway.serviceAccount"),
+		Entry("release namespace differs from gateway.secretNamespace", "other", "", "gateway.secretNamespace (vela-system) must equal the release namespace (other)"),
+		Entry("allowedRoles missing", "vela-system", "", "allowedRoles must be a list"),
+		Entry("allowedRoles empty", "vela-system", "allowedRoles: []\n", "allowedRoles must be a list"),
+		Entry("allowedRoles a string", "vela-system", "allowedRoles: \"arn:aws:iam::222222222222:role/vela-{cluster}\"\n", "allowedRoles must be a list"),
+		Entry("allowedRoles entry not a string", "vela-system", "allowedRoles:\n  - 5\n", "allowedRoles[0] must be a string"),
+		Entry("allowedRoles entry empty", "vela-system", "allowedRoles:\n  - \"\"\n", "allowedRoles[0] is empty"),
+		Entry("allowedRoles entry with a leading space", "vela-system", minimal+"  - \" arn:aws:iam::222222222222:role/vela\"\n", "allowedRoles[1] has leading or trailing whitespace"),
+		Entry("allowedRoles entry with a trailing space", "vela-system", minimal+"  - \"arn:aws:iam::222222222222:role/vela \"\n", "allowedRoles[1] has leading or trailing whitespace"),
+		Entry("allowedRoles entry without an ARN prefix", "vela-system", minimal+"  - role/vela-x\n", "allowedRoles[1] is not a role ARN"),
+		Entry("allowedRoles entry with a short account ID", "vela-system", minimal+"  - arn:aws:iam::22222222222:role/vela\n", "allowedRoles[1] is not a role ARN"),
+		Entry("allowedRoles entry that is only {cluster}", "vela-system", minimal+"  - \"{cluster}\"\n", "allowedRoles[1] is not a role ARN"),
+		Entry("defaultIdentity unknown", "vela-system", minimal+"defaultIdentity: IRSA\n", "defaultIdentity (IRSA) must be podIdentity, irsa or empty"),
+		Entry("replicas 0", "vela-system", minimal+"replicas: 0\n", "replicas must be at least 1"),
+		Entry("replicas not whole", "vela-system", minimal+"replicas: 1.5\n", "replicas must be a whole number"),
+		Entry("replicas a string", "vela-system", minimal+"replicas: \"2\"\n", "replicas must be a number"),
+		Entry("gateway.serviceAccount empty", "vela-system", minimal+"gateway:\n  serviceAccount: \"\"\n", "gateway.serviceAccount must be set"),
+	)
+
+	DescribeTable("accept the values the binary accepts",
+		func(values string) {
+			_, err := render(name, "vela-system", values)
+			Expect(err).NotTo(HaveOccurred())
+		},
+		Entry("an aws-cn role with a path", "allowedRoles:\n  - arn:aws-cn:iam::222222222222:role/path/vela\n"),
+		Entry("an aws-us-gov role with {cluster}", "allowedRoles:\n  - arn:aws-us-gov:iam::222222222222:role/vela-{cluster}\n"),
+		Entry("{cluster} in the middle of the role name", "allowedRoles:\n  - arn:aws:iam::222222222222:role/vela-{cluster}-provider\n"),
+		Entry("replicas 2 from a values file", minimal+"replicas: 2\n"),
 	)
 
 	It("accepts replicas from --set, which reach the templates as int64", func() {
@@ -57,7 +76,7 @@ var _ = Describe("guards", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		_, err = helmTemplate(name, "vela-system", minimal, "--set", "replicas=0")
-		Expect(err).To(MatchError(ContainSubstring("replicas")))
+		Expect(err).To(MatchError(ContainSubstring("replicas must be at least 1")))
 	})
 
 	It("renders minimal in vela-system", func() {
