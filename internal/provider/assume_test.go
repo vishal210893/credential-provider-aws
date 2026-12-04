@@ -104,4 +104,16 @@ var _ = Describe("spokeSession", func() {
 		_, err := spokeSession(ctx, fake, hub, cfg, cluster)
 		Expect(sdk.IsUnavailable(err)).To(BeTrue())
 	})
+
+	DescribeTable("returns Unavailable naming the role when AWS answers with a missing key field",
+		func(edit func(*types.Credentials)) {
+			fake.EditCreds = edit
+			_, err := spokeSession(ctx, fake, hub, cfg, cluster)
+			Expect(sdk.IsUnavailable(err)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring(roleArn))
+		},
+		Entry("AccessKeyId", func(c *types.Credentials) { c.AccessKeyId = nil }),
+		Entry("SecretAccessKey", func(c *types.Credentials) { c.SecretAccessKey = nil }),
+		Entry("SessionToken", func(c *types.Credentials) { c.SessionToken = nil }),
+	)
 })

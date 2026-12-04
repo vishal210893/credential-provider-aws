@@ -24,6 +24,7 @@ type assumeCall struct {
 type fakeAWS struct {
 	AssumeErr     error                      // AssumeRole fails with this error when set
 	NoCredentials bool                       // AssumeRole returns an output with nil Credentials
+	EditCreds     func(*types.Credentials)   // when set, changes the credentials AssumeRole returns
 	Cluster       *eks.DescribeClusterOutput // DescribeCluster returns this
 	DescribeErr   error                      // DescribeCluster fails with this error when set
 
@@ -95,12 +96,16 @@ func (s fakeSTS) AssumeRole(ctx context.Context, in *sts.AssumeRoleInput, _ ...f
 	}
 	s.f.sessions++
 	n := s.f.sessions
-	return &sts.AssumeRoleOutput{Credentials: &types.Credentials{
+	creds := &types.Credentials{
 		AccessKeyId:     aws.String(fmt.Sprintf("ASIA%d", n)),
 		SecretAccessKey: aws.String(fmt.Sprintf("fake-secret-%d", n)),
 		SessionToken:    aws.String(fmt.Sprintf("fake-session-token-%d", n)),
 		Expiration:      aws.Time(time.Now().Add(sessionSeconds * time.Second)),
-	}}, nil
+	}
+	if s.f.EditCreds != nil {
+		s.f.EditCreds(creds)
+	}
+	return &sts.AssumeRoleOutput{Credentials: creds}, nil
 }
 
 type fakePresigner struct {

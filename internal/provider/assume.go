@@ -42,7 +42,7 @@ func assumeRole(ctx context.Context, client stsAPI, roleArn string, cfg Config, 
 	if err != nil {
 		return nil, awsError("sts:AssumeRole", err)
 	}
-	if out == nil || out.Credentials == nil {
+	if out == nil || out.Credentials == nil || out.Credentials.AccessKeyId == nil || out.Credentials.SecretAccessKey == nil || out.Credentials.SessionToken == nil {
 		return nil, sdk.Unavailable(fmt.Errorf("sts:AssumeRole: no credentials returned for %s", roleArn))
 	}
 	creds := aws.Credentials{
