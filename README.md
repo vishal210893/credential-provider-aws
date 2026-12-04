@@ -380,7 +380,7 @@ make chart-test  # only the chart specs
 
 The chart specs run `helm template` and fail when `helm` is not on the PATH.
 
-Pushing a tag such as `v0.1.0` runs the release workflow. It checks that the tag equals the chart's `appVersion`, runs the specs, and pushes `vishal210893/credential-provider-aws:<tag>` for linux/amd64 and linux/arm64. It needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; for the token, use a Docker Hub access token limited to this one repository.
+Pushing a tag such as `v0.1.0` runs the release workflow. It checks that the tag equals the chart's `appVersion`, runs the specs, and pushes `vishal210893/credential-provider-aws:<tag>` for linux/amd64 and linux/arm64. It needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; for the token, use a Docker Hub personal access token with Read & Write permission only. A personal token cannot be limited to one repository; an organization access token can, if the image moves to an organization.
 
 The image is built from `golang:1.27` and runs on `gcr.io/distroless/static:nonroot` as the numeric user `65532:65532`, so `runAsNonRoot: true` works without `runAsUser`.
 
