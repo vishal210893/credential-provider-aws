@@ -39,7 +39,8 @@ serviceAccount:
   annotations: {}
 
 tls:
-  # Secret with tls.crt, tls.key and ca.crt; empty uses a self-signed certificate held in memory.
+  # Secret with tls.crt, tls.key and a non-empty ca.crt; the certificate must be valid for
+  # credential-provider-aws.<namespace>.svc. Empty uses a self-signed certificate held in memory.
   secretName: ""
 
 networkPolicy:

@@ -3,6 +3,9 @@ credential-provider-aws is installed in namespace {{ .Release.Namespace }}.
 Still to do in AWS:
   Bind an IAM identity to the ServiceAccount {{ .Release.Namespace }}/credential-provider-aws,
   with an EKS Pod Identity association or IRSA, and let it assume the roles in the allowlist.
+  Bind it before installing if you can: the identity is injected only when a pod is created,
+  so after binding it later, restart the pods:
+    kubectl -n {{ .Release.Namespace }} rollout restart deployment/credential-provider-aws
   The allowlist installed is:
 {{- range .Values.allowedRoles }}
     - {{ . }}

@@ -160,11 +160,12 @@ The chart is in `charts/credential-provider-aws`. It has not been installed on a
 
 ### Prerequisites
 
-- A hub EKS cluster running cluster-gateway with credential provider support.
-- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace.
+- A hub EKS cluster on Kubernetes 1.24 or later, running cluster-gateway with credential provider support.
+- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace, and assumes cluster-gateway itself runs there: `--allowed-caller` and the network policy both rely on it.
 - The name of the ServiceAccount cluster-gateway runs under. See [The gateway's ServiceAccount](#the-gateways-serviceaccount).
 - The IAM roles from [IAM setup](#iam-setup).
-- Helm 3 or later.
+- For EKS Pod Identity, the EKS Pod Identity Agent add-on on the hub cluster.
+- Helm. The chart has been tested with Helm 4.1.4 only.
 
 ### Binding the identity
 
@@ -172,6 +173,14 @@ The chart creates the ServiceAccount `credential-provider-aws` in the install na
 
 - **EKS Pod Identity.** Create a Pod Identity association for the ServiceAccount `credential-provider-aws` in the install namespace, pointing at the hub role. The chart does not create it.
 - **IRSA.** Set `irsa.roleArn` to the hub role. The chart adds the `eks.amazonaws.com/role-arn` annotation to the ServiceAccount.
+
+Bind the identity before you install. EKS injects the identity's environment variables only when a pod is created, and the provider exits when it finds no identity. The crash loop that follows restarts the container, not the pod, so it never picks up an identity bound later. If you bound it after installing, restart the pods:
+
+```
+kubectl -n <namespace> rollout restart deployment/credential-provider-aws
+```
+
+A change to `irsa.roleArn` or `serviceAccount.annotations` through `helm upgrade` restarts the pods by itself: the ServiceAccount's checksum is on the pod template.
 
 ### A minimal values file
 
@@ -196,7 +205,7 @@ irsa:
 helm install credential-provider-aws charts/credential-provider-aws -n vela-system -f values.yaml
 ```
 
-The chart refuses to render, with a message naming the value, when `gateway.secretNamespace` is not the release namespace, `gateway.serviceAccount` is empty, `allowedRoles` is empty or has an entry the provider would refuse at start-up (the same rules as in [Settings file](#settings-file)), `defaultIdentity` is not `podIdentity`, `irsa` or empty, or `replicas` is not a whole number of at least 1.
+The chart refuses to render, with a message naming the value, when `gateway.secretNamespace` is not the release namespace, `gateway.serviceAccount` is empty, `gateway.secretNamespace` or `gateway.serviceAccount` is not a DNS-1123 label (lower-case letters, digits and `-`, at most 63 characters), a duration (`leaderElection.*`, `healthCheckInterval`) is not a string such as `15s`, `500ms` or `1m30s`, `allowedRoles` is empty or has an entry the provider would refuse at start-up (the same rules as in [Settings file](#settings-file)), `defaultIdentity` is not `podIdentity`, `irsa` or empty, or `replicas` is not a whole number of at least 1.
 
 ### Checking the install
 
@@ -212,11 +221,11 @@ The leader is the pod that is ready. Other pods are standbys and stay not ready 
 | Value | Default | Meaning |
 |---|---|---|
 | `image.repository` | `vishal210893/credential-provider-aws` | Image repository. |
-| `image.tag` | `""` | Image tag. Empty uses the chart's `appVersion`. |
+| `image.tag` | `""` | Image tag. Empty uses the chart's `appVersion` (`v0.1.0`), the tag the release pushes. |
 | `image.pullPolicy` | `IfNotPresent` | When the kubelet pulls the image. |
 | `imagePullSecrets` | `[]` | Secrets used to pull the image from a private registry. |
 | `gateway.secretNamespace` | `vela-system` | Where cluster-gateway reads cluster Secrets. Must equal the release namespace. |
-| `gateway.serviceAccount` | `kubevela-cluster-gateway` | The ServiceAccount cluster-gateway runs under; the only caller the provider accepts. |
+| `gateway.serviceAccount` | `kubevela-cluster-gateway` | The name (not the `system:serviceaccount:...` username) of the ServiceAccount cluster-gateway runs under; the only caller the provider accepts. |
 | `replicas` | `1` | Number of pods. See [Replicas](#replicas). |
 | `leaderElection.leaseDuration` | `15s` | How long a Lease is valid before another pod may take it. |
 | `leaderElection.renewDeadline` | `10s` | How long the leader keeps trying to renew before it gives the Lease up. |
@@ -225,18 +234,18 @@ The leader is the pod that is ready. Other pods are standbys and stay not ready 
 | `defaultIdentity` | `""` | `podIdentity`, `irsa` or empty. See [Default identity](#default-identity). |
 | `irsa.roleArn` | `""` | Hub role for IRSA. Sets the `eks.amazonaws.com/role-arn` annotation on the ServiceAccount. |
 | `serviceAccount.annotations` | `{}` | Extra annotations on the provider's ServiceAccount. |
-| `tls.secretName` | `""` | A Secret with the keys `tls.crt`, `tls.key` and `ca.crt`, mounted at `/etc/credential-provider-aws-tls`. Empty uses a self-signed certificate held in memory. |
+| `tls.secretName` | `""` | A Secret with the keys `tls.crt`, `tls.key` and `ca.crt`, mounted at `/etc/credential-provider-aws-tls`. The certificate must be valid for the DNS name `credential-provider-aws.<namespace>.svc`, and `ca.crt` must be present and not empty: some issuers leave it empty, and the provider then fails at start. Empty uses a self-signed certificate held in memory. |
 | `networkPolicy.enabled` | `true` | Render a NetworkPolicy for the pods. See [Network policy](#network-policy). |
 | `networkPolicy.gatewayPodLabels` | `{}` | Labels of the cluster-gateway pods allowed to call the gRPC port. Empty allows any pod in the release namespace. |
 | `podDisruptionBudget.enabled` | `false` | Render a PodDisruptionBudget with `minAvailable: 1` when `replicas` is above 1. See [Disruption budget](#disruption-budget). |
 | `healthCheckInterval` | `30s` | How often the leader checks that its cloud identity works. |
-| `resources` | `{}` | Container resource requests and limits. |
+| `resources` | requests `cpu: 50m`, `memory: 64Mi`; no limits | Container resource requests and limits. |
 | `nodeSelector` | `{}` | Node labels the pods must be scheduled on. |
 | `tolerations` | `[]` | Tolerations for the pods. |
 | `affinity` | `{}` | Affinity rules for the pods. |
 | `podAnnotations` | `{}` | Extra annotations on the pods. |
 | `extraEnv` | `[]` | Extra environment variables for the container. |
-| `terminationGracePeriodSeconds` | `30` | Seconds a pod gets to stop and hand the Lease back. |
+| `terminationGracePeriodSeconds` | `30` | Seconds a pod gets to stop and hand the Lease back. Keep it above `leaderElection.renewDeadline` plus 5 seconds. |
 
 The provider name (`aws`), the ports (8443 for gRPC, 8081 for health), the settings file path and the resource names (`credential-provider-aws`) are fixed.
 
@@ -246,7 +255,24 @@ Edit `allowedRoles` and run `helm upgrade` with the same values file. The settin
 
 ### Replicas
 
-The chart runs one pod by default. Leader election still runs; when the pod dies, Kubernetes starts a new one in about the time a standby would take to win the Lease (15 seconds by default).
+The chart runs one pod by default, and leader election still runs. When the pod crashes, is deleted or its node is drained, Kubernetes starts a new one within seconds.
+
+A node failure takes longer. The pod is replaced only after the node is marked unreachable and the default 300-second toleration for `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` has run out: about 5 to 6 minutes in all. In that time cluster-gateway serves the credentials it has cached, and spokes with nothing cached fail. There are two ways to shorten it:
+
+- `replicas: 2`. A standby takes the Lease about one lease duration (15 seconds by default) after the leader stops renewing it. See the caveats below.
+- Shorter tolerations, so the pod is evicted sooner from a node that stops responding:
+
+  ```yaml
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+  ```
 
 `replicas: 2` works, but a standby is never ready, so Kubernetes never counts the Deployment as `Available`. In practice that means: `helm install --wait`, `helm upgrade --wait` and `kubectl rollout status` time out, so do not use them; Argo CD, Flux and similar tools show the release as degraded although it works as intended.
 
@@ -287,6 +313,12 @@ networkPolicy:
 ```
 
 Check the labels on your gateway pods; the example is not necessarily what your installation uses. The policy has no effect unless the cluster's network plugin enforces NetworkPolicies.
+
+Treat the policy as a second line. The install namespace usually also holds other platform pods, so the real control is the caller check in the provider, which accepts only `gateway.serviceAccount`. Pods on the host network and traffic from the nodes usually bypass a NetworkPolicy. The health port is plaintext and open to anything, and serves only health.
+
+### Kubernetes access
+
+The chart grants the provider's ServiceAccount only what the provider uses. In the release namespace: `create` on Secrets, and `get` and `update` on the Secret `cluster-credential-provider-aws`; `get` on the Deployment `credential-provider-aws`; `create` on Leases, and `get` and `update` on the Lease `credential-provider-aws`. Cluster-wide: `create` on `tokenreviews`, to check callers. Kubernetes cannot limit `create` to a name, so a compromised provider could create new Secrets in the namespace, although it cannot read or change any other existing Secret.
 
 ### Uninstalling
 
@@ -347,6 +379,8 @@ make chart-test  # only the chart specs
 ```
 
 The chart specs run `helm template` and fail when `helm` is not on the PATH.
+
+Pushing a tag such as `v0.1.0` runs the release workflow. It checks that the tag equals the chart's `appVersion`, runs the specs, and pushes `vishal210893/credential-provider-aws:<tag>` for linux/amd64 and linux/arm64. It needs the repository secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`; for the token, use a Docker Hub access token limited to this one repository.
 
 The image is built from `golang:1.27` and runs on `gcr.io/distroless/static:nonroot` as the numeric user `65532:65532`, so `runAsNonRoot: true` works without `runAsUser`.
 
