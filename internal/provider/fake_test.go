@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/aws-sdk-go-v2/service/sts/types"
+	"github.com/aws/smithy-go"
 )
 
 // assumeCall is one AssumeRole request and the access key of the credentials that made it.
@@ -141,6 +142,39 @@ func (e fakeEKS) DescribeCluster(ctx context.Context, in *eks.DescribeClusterInp
 		return nil, e.f.DescribeErr
 	}
 	return e.f.Cluster, nil
+}
+
+// conformanceCloud is a fakeAWS seen as the conformance suite's FakeCloud.
+type conformanceCloud struct {
+	fake    *fakeAWS
+	roleArn string // Calls counts AssumeRole calls for this role
+}
+
+func (c *conformanceCloud) setAssumeErr(err error) {
+	c.fake.mu.Lock()
+	defer c.fake.mu.Unlock()
+	c.fake.AssumeErr = err
+}
+
+func (c *conformanceCloud) Refuse() {
+	c.setAssumeErr(&smithy.GenericAPIError{Code: "AccessDenied", Message: "fake refusal"})
+}
+
+// MakeUnavailable fails AssumeRole at once with the error the AWS SDK returns on a timeout.
+func (c *conformanceCloud) MakeUnavailable() {
+	c.setAssumeErr(&smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: context.DeadlineExceeded})
+}
+
+func (c *conformanceCloud) Reset() { c.setAssumeErr(nil) }
+
+func (c *conformanceCloud) Calls() int {
+	n := 0
+	for _, call := range c.fake.Calls() {
+		if aws.ToString(call.In.RoleArn) == c.roleArn {
+			n++
+		}
+	}
+	return n
 }
 
 // staticCreds is a credential source with fixed, obviously fake values.
