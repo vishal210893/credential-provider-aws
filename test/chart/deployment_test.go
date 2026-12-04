@@ -17,6 +17,8 @@ limitations under the License.
 package chart_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,7 +27,7 @@ import (
 )
 
 const (
-	tlsDir      = "/etc/credential-provider-aws/tls"
+	tlsDir      = "/etc/credential-provider-aws-tls"
 	checksumKey = "checksum/config"
 )
 
@@ -196,6 +198,23 @@ var _ = Describe("Deployment", func() {
 			}))
 			Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "tls", MountPath: tlsDir, ReadOnly: true}))
 		})
+
+		DescribeTable("never nests one volume mount inside another",
+			func(values string) {
+				mounts := container(minimal + values).VolumeMounts
+				Expect(mounts).NotTo(BeEmpty())
+				for _, a := range mounts {
+					for _, b := range mounts {
+						if a.Name != b.Name {
+							Expect(b.MountPath).NotTo(HavePrefix(strings.TrimSuffix(a.MountPath, "/")+"/"),
+								"%s is inside %s", b.MountPath, a.MountPath)
+						}
+					}
+				}
+			},
+			Entry("by default", ""),
+			Entry("with tls.secretName", "tls:\n  secretName: provider-tls\n"),
+		)
 
 		It("has neither the flags nor the mount without it", func() {
 			d := deployment(minimal)

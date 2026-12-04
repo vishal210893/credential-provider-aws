@@ -44,9 +44,9 @@ spec:
             - --leader-elect-retry-period={{ .Values.leaderElection.retryPeriod }}
             - --health-check-interval={{ .Values.healthCheckInterval }}
             {{- if .Values.tls.secretName }}
-            - --tls-cert-file=/etc/credential-provider-aws/tls/tls.crt
-            - --tls-key-file=/etc/credential-provider-aws/tls/tls.key
-            - --tls-ca-file=/etc/credential-provider-aws/tls/ca.crt
+            - --tls-cert-file=/etc/credential-provider-aws-tls/tls.crt
+            - --tls-key-file=/etc/credential-provider-aws-tls/tls.key
+            - --tls-ca-file=/etc/credential-provider-aws-tls/ca.crt
             {{- end }}
           env:
             - name: POD_NAME
@@ -91,7 +91,7 @@ spec:
               readOnly: true
             {{- if .Values.tls.secretName }}
             - name: tls
-              mountPath: /etc/credential-provider-aws/tls
+              mountPath: /etc/credential-provider-aws-tls
               readOnly: true
             {{- end }}
       volumes:
