@@ -31,6 +31,8 @@ var _ = Describe("Settings.allows", func() {
 		Entry("cluster with a star is literal", templated, "arn:aws:iam::222222222222:role/vela-abc", "a*", false),
 		Entry("empty role ARN", templated, "", "spoke-b", false),
 		Entry("empty role ARN against a fixed entry", fixed, "", "spoke-b", false),
+		Entry("placeholder entry with an empty cluster", templated, "arn:aws:iam::222222222222:role/vela-", "", false),
+		Entry("fixed entry with an empty cluster", fixed, fixed, "", true),
 	)
 
 	It("allows a role matching any entry in the list", func() {

@@ -10,6 +10,9 @@ func (s Settings) allows(roleArn, cluster string) bool {
 		return false
 	}
 	for _, entry := range s.AllowedRoles {
+		if cluster == "" && strings.Contains(entry, clusterPlaceholder) {
+			continue
+		}
 		if strings.ReplaceAll(entry, clusterPlaceholder, cluster) == roleArn {
 			return true
 		}
