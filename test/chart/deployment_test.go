@@ -251,6 +251,34 @@ var _ = Describe("Deployment", func() {
 		Expect(deployment(minimal + "replicas: 2\n").Spec.Replicas).To(Equal(ptrTo(int32(2))))
 	})
 
+	It("prints a large terminationGracePeriodSeconds as an integer", func() {
+		out, err := helmOutput(name, "vela-system", minimal+"terminationGracePeriodSeconds: 3600000\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(MatchRegexp(`(?m)^\s+terminationGracePeriodSeconds: 3600000$`))
+	})
+
+	It("requests CPU and memory but sets no limits by default", func() {
+		r := container(minimal).Resources
+		Expect(r.Limits).To(BeEmpty())
+		Expect(r.Requests).To(HaveLen(2))
+		Expect(r.Requests.Cpu().Cmp(resource.MustParse("50m"))).To(BeZero())
+		Expect(r.Requests.Memory().Cmp(resource.MustParse("64Mi"))).To(BeZero())
+	})
+
+	DescribeTable("kubeVersion",
+		func(version string, ok bool) {
+			_, err := helmTemplate(name, "vela-system", minimal, "--kube-version", version)
+			if ok {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring("kubeVersion")))
+		},
+		Entry("refuses 1.23", "v1.23.0", false),
+		Entry("accepts 1.24", "v1.24.0", true),
+		Entry("accepts an EKS version string", "v1.31.2-eks-1234567", true),
+	)
+
 	It("passes scheduling, resources and pull secrets through", func() {
 		values := minimal + `resources:
   requests:

@@ -4,3 +4,4 @@ description: Gives cluster-gateway short-lived access to EKS clusters through AW
 type: application
 version: 0.1.0
 appVersion: "v0.1.0"
+kubeVersion: ">=1.24.0-0"

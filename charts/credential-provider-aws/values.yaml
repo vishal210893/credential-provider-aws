@@ -54,8 +54,11 @@ podDisruptionBudget:
 
 # How often the leader checks that its cloud identity works.
 healthCheckInterval: 30s
-# Container resource requests and limits.
-resources: {}
+# Container resource requests and limits; the requests keep the pod out of the BestEffort class.
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
 # Node labels the pods must be scheduled on.
 nodeSelector: {}
 # Tolerations for the pods.

@@ -47,27 +47,12 @@ func render(release, namespace, valuesYAML string) (objects, error) {
 }
 
 func helmTemplate(release, namespace, valuesYAML string, extraArgs ...string) (objects, error) {
-	helm, err := exec.LookPath("helm")
+	out, err := helmOutput(release, namespace, valuesYAML, extraArgs...)
 	if err != nil {
-		return nil, fmt.Errorf("helm was not found on the PATH: %w", err)
-	}
-	args := append([]string{"template", release, chartDir, "-n", namespace}, extraArgs...)
-	if valuesYAML != "" {
-		file := filepath.Join(GinkgoT().TempDir(), "values.yaml")
-		if err := os.WriteFile(file, []byte(valuesYAML), 0o600); err != nil {
-			return nil, err
-		}
-		args = append(args, "-f", file)
-	}
-	var stderr bytes.Buffer
-	cmd := exec.Command(helm, args...)
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("helm template: %w: %s", err, stderr.String())
+		return nil, err
 	}
 	var objs objects
-	for _, doc := range docSeparator.Split(string(out), -1) {
+	for _, doc := range docSeparator.Split(out, -1) {
 		var obj map[string]any
 		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
 			return nil, fmt.Errorf("decode helm output: %w", err)
@@ -78,6 +63,30 @@ func helmTemplate(release, namespace, valuesYAML string, extraArgs ...string) (o
 		objs = append(objs, unstructured.Unstructured{Object: obj})
 	}
 	return objs, nil
+}
+
+// helmOutput returns the text helm template prints, for checks the decoded objects cannot make.
+func helmOutput(release, namespace, valuesYAML string, extraArgs ...string) (string, error) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		return "", fmt.Errorf("helm was not found on the PATH: %w", err)
+	}
+	args := append([]string{"template", release, chartDir, "-n", namespace}, extraArgs...)
+	if valuesYAML != "" {
+		file := filepath.Join(GinkgoT().TempDir(), "values.yaml")
+		if err := os.WriteFile(file, []byte(valuesYAML), 0o600); err != nil {
+			return "", err
+		}
+		args = append(args, "-f", file)
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command(helm, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("helm template: %w: %s", err, stderr.String())
+	}
+	return string(out), nil
 }
 
 // one returns the single object of that kind and name, and fails the spec if there is none.

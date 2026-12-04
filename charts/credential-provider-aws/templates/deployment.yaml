@@ -6,7 +6,7 @@ metadata:
   labels:
     {{- include "credential-provider-aws.labels" . | nindent 4 }}
 spec:
-  replicas: {{ .Values.replicas }}
+  replicas: {{ .Values.replicas | int }}
   {{- /* A standby is never ready, so a rolling update would never finish. */}}
   strategy:
     type: Recreate
@@ -26,7 +26,7 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: {{ include "credential-provider-aws.name" . }}
-      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | int }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
