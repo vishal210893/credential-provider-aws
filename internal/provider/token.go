@@ -14,6 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
+// This file was modified from the KubeVela project's pkg/spokecluster/credential/aws_token.go.
+
 package provider
 
 import (

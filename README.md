@@ -145,3 +145,7 @@ make image   # docker build -t credential-provider-aws:dev .
 The image is built from `golang:1.27` and runs on `gcr.io/distroless/static:nonroot` as a non-root user.
 
 The specs include the SDK's conformance suite run against the provider. No spec calls AWS or any network beyond loopback.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
