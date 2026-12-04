@@ -33,6 +33,13 @@ type fakeAWS struct {
 	sessions  int
 	presigns  []presignCall
 	describes []describeCall
+	regions   []clientRegion
+}
+
+// clientRegion is one client built by fakeAWS: which kind and for which region.
+type clientRegion struct {
+	Client string // "sts", "presigner" or "eks"
+	Region string
 }
 
 // presignCall is one presign: the access key that signed it and the signed x-k8s-aws-id header.
@@ -47,15 +54,32 @@ type describeCall struct {
 	CallerKey string
 }
 
-func (f *fakeAWS) STS(_ string, creds aws.CredentialsProvider) stsAPI {
+func (f *fakeAWS) record(client, region string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.regions = append(f.regions, clientRegion{client, region})
+}
+
+func (f *fakeAWS) STS(region string, creds aws.CredentialsProvider) stsAPI {
+	f.record("sts", region)
 	return fakeSTS{f, creds}
 }
 
-func (f *fakeAWS) Presigner(_ string, creds aws.CredentialsProvider) presignAPI {
+func (f *fakeAWS) Presigner(region string, creds aws.CredentialsProvider) presignAPI {
+	f.record("presigner", region)
 	return fakePresigner{f, creds}
 }
 
-func (f *fakeAWS) EKS(_ string, creds aws.CredentialsProvider) eksAPI { return fakeEKS{f, creds} }
+func (f *fakeAWS) EKS(region string, creds aws.CredentialsProvider) eksAPI {
+	f.record("eks", region)
+	return fakeEKS{f, creds}
+}
+
+func (f *fakeAWS) Regions() []clientRegion {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]clientRegion(nil), f.regions...)
+}
 
 func (f *fakeAWS) Calls() []assumeCall {
 	f.mu.Lock()

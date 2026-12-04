@@ -233,6 +233,27 @@ var _ = Describe("Provider", func() {
 		})
 	})
 
+	Describe("regions", func() {
+		// No default region in these specs is eu-central-1.
+		BeforeEach(func() {
+			cfg.Region = "eu-central-1"
+			cfg.AccountRoleArn = accountArn
+			fake.Cluster = eksCluster(types.ClusterStatusActive)
+		})
+
+		It("builds every client of GetCredential for the config's region", func() {
+			_, err := getCredential()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.Regions()).To(Equal([]clientRegion{{"sts", "eu-central-1"}, {"sts", "eu-central-1"}, {"presigner", "eu-central-1"}}))
+		})
+
+		It("builds every client of DescribeCluster for the config's region", func() {
+			_, err := provider().DescribeCluster(ctx, sdk.DescribeRequest{Cluster: cluster, ConfigJSON: configJSON()})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(fake.Regions()).To(Equal([]clientRegion{{"sts", "eu-central-1"}, {"sts", "eu-central-1"}, {"eks", "eu-central-1"}}))
+		})
+	})
+
 	Describe("request checks before the allowlist", func() {
 		type call func(cluster string) error
 		authorizeFor := func(c string) error {
