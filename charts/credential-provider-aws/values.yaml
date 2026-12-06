@@ -11,6 +11,9 @@ imagePullSecrets: []
 gateway:
   # Where cluster-gateway reads cluster Secrets; must be the release namespace.
   secretNamespace: vela-system
+  # Namespace cluster-gateway's pod and ServiceAccount run in; empty means secretNamespace. Set it when
+  # they differ, as with the standalone cluster-gateway chart (Secrets in open-cluster-management-credentials).
+  namespace: ""
   # ServiceAccount cluster-gateway runs as: the only caller the provider accepts.
   serviceAccount: kubevela-cluster-gateway
 
@@ -46,7 +49,7 @@ tls:
 networkPolicy:
   # Render a NetworkPolicy that limits who may reach the pods.
   enabled: true
-  # Labels of the cluster-gateway pods; empty lets any pod in the release namespace call the gRPC port.
+  # Labels of the cluster-gateway pods; empty lets any pod in the gateway namespace call the gRPC port.
   gatewayPodLabels: {}
 
 podDisruptionBudget:

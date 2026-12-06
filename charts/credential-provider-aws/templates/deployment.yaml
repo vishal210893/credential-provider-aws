@@ -39,7 +39,7 @@ spec:
             - --config-file=/etc/credential-provider-aws/config.yaml
             - --name=aws
             - --namespace={{ .Release.Namespace }}
-            - --allowed-caller=system:serviceaccount:{{ .Values.gateway.secretNamespace }}:{{ .Values.gateway.serviceAccount }}
+            - --allowed-caller=system:serviceaccount:{{ .Values.gateway.namespace | default .Values.gateway.secretNamespace }}:{{ .Values.gateway.serviceAccount }}
             - --deployment-name={{ include "credential-provider-aws.name" . }}
             - --leader-elect-lease-duration={{ .Values.leaderElection.leaseDuration }}
             - --leader-elect-renew-deadline={{ .Values.leaderElection.renewDeadline }}

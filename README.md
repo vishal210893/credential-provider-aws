@@ -161,7 +161,7 @@ The chart is in `charts/credential-provider-aws`. It has not been installed on a
 ### Prerequisites
 
 - A hub EKS cluster on Kubernetes 1.24 or later, running cluster-gateway with credential provider support.
-- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace, and assumes cluster-gateway itself runs there: `--allowed-caller` and the network policy both rely on it.
+- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace. If cluster-gateway itself runs in another namespace, set `gateway.namespace`; see [The gateway's ServiceAccount](#the-gateways-serviceaccount).
 - The name of the ServiceAccount cluster-gateway runs under. See [The gateway's ServiceAccount](#the-gateways-serviceaccount).
 - The IAM roles from [IAM setup](#iam-setup).
 - For EKS Pod Identity, the EKS Pod Identity Agent add-on on the hub cluster.
@@ -205,7 +205,7 @@ irsa:
 helm install credential-provider-aws charts/credential-provider-aws -n vela-system -f values.yaml
 ```
 
-The chart refuses to render, with a message naming the value, when `gateway.secretNamespace` is not the release namespace, `gateway.serviceAccount` is empty, `gateway.secretNamespace` or `gateway.serviceAccount` is not a DNS-1123 label (lower-case letters, digits and `-`, at most 63 characters), a duration (`leaderElection.*`, `healthCheckInterval`) is not a string such as `15s`, `500ms` or `1m30s`, `allowedRoles` is empty or has an entry the provider would refuse at start-up (the same rules as in [Settings file](#settings-file)), `defaultIdentity` is not `podIdentity`, `irsa` or empty, or `replicas` is not a whole number of at least 1.
+The chart refuses to render, with a message naming the value, when `gateway.secretNamespace` is not the release namespace, `gateway.serviceAccount` is empty, `gateway.secretNamespace`, `gateway.serviceAccount` or a non-empty `gateway.namespace` is not a DNS-1123 label (lower-case letters, digits and `-`, at most 63 characters), a duration (`leaderElection.*`, `healthCheckInterval`) is not a string such as `15s`, `500ms` or `1m30s`, `allowedRoles` is empty or has an entry the provider would refuse at start-up (the same rules as in [Settings file](#settings-file)), `defaultIdentity` is not `podIdentity`, `irsa` or empty, or `replicas` is not a whole number of at least 1.
 
 ### Checking the install
 
@@ -225,6 +225,7 @@ The leader is the pod that is ready. Other pods are standbys and stay not ready 
 | `image.pullPolicy` | `IfNotPresent` | When the kubelet pulls the image. |
 | `imagePullSecrets` | `[]` | Secrets used to pull the image from a private registry. |
 | `gateway.secretNamespace` | `vela-system` | Where cluster-gateway reads cluster Secrets. Must equal the release namespace. |
+| `gateway.namespace` | `""` | The namespace cluster-gateway's pod and ServiceAccount run in. Empty means `gateway.secretNamespace`. Used for `--allowed-caller` and the network policy. |
 | `gateway.serviceAccount` | `kubevela-cluster-gateway` | The name (not the `system:serviceaccount:...` username) of the ServiceAccount cluster-gateway runs under; the only caller the provider accepts. |
 | `replicas` | `1` | Number of pods. See [Replicas](#replicas). |
 | `leaderElection.leaseDuration` | `15s` | How long a Lease is valid before another pod may take it. |
@@ -236,7 +237,7 @@ The leader is the pod that is ready. Other pods are standbys and stay not ready 
 | `serviceAccount.annotations` | `{}` | Extra annotations on the provider's ServiceAccount. |
 | `tls.secretName` | `""` | A Secret with the keys `tls.crt`, `tls.key` and `ca.crt`, mounted at `/etc/credential-provider-aws-tls`. The certificate must be valid for the DNS name `credential-provider-aws.<namespace>.svc`, and `ca.crt` must be present and not empty: some issuers leave it empty, and the provider then fails at start. Empty uses a self-signed certificate held in memory. |
 | `networkPolicy.enabled` | `true` | Render a NetworkPolicy for the pods. See [Network policy](#network-policy). |
-| `networkPolicy.gatewayPodLabels` | `{}` | Labels of the cluster-gateway pods allowed to call the gRPC port. Empty allows any pod in the release namespace. |
+| `networkPolicy.gatewayPodLabels` | `{}` | Labels of the cluster-gateway pods allowed to call the gRPC port. Empty allows any pod in the gateway namespace. |
 | `podDisruptionBudget.enabled` | `false` | Render a PodDisruptionBudget with `minAvailable: 1` when `replicas` is above 1. See [Disruption budget](#disruption-budget). |
 | `healthCheckInterval` | `30s` | How often the leader checks that its cloud identity works. |
 | `resources` | requests `cpu: 50m`, `memory: 64Mi`; no limits | Container resource requests and limits. |
@@ -298,13 +299,22 @@ When `defaultIdentity` is empty, the chart writes `irsa` to the settings file if
 kubectl -n <namespace> get deploy <gateway deployment> -o jsonpath='{.spec.template.spec.serviceAccountName}'
 ```
 
+The provider accepts only `system:serviceaccount:<gateway.namespace>:<gateway.serviceAccount>`, and `gateway.namespace` defaults to `gateway.secretNamespace`. With KubeVela's vela-core chart, cluster-gateway runs as `kubevela-cluster-gateway` in `vela-system` and reads Secrets from `vela-system`, so leave `gateway.namespace` empty. With the standalone cluster-gateway chart, it runs in its release namespace and reads Secrets from another one, `open-cluster-management-credentials` by default; install the provider in the Secrets namespace and set `gateway.namespace` to the gateway's release namespace:
+
+```yaml
+gateway:
+  secretNamespace: open-cluster-management-credentials
+  namespace: cluster-gateway
+  serviceAccount: cluster-gateway
+```
+
 ### Clusters that enforce owner-reference permissions
 
 The registration Secret is owned by the provider's Deployment. Clusters that enforce owner-reference permissions (OpenShift, for example, or any cluster with the `OwnerReferencesPermissionEnforcement` admission plugin) require `delete` on an object to set its owner references. The chart does not grant `delete` on the registration Secret; on such clusters, add a Role and RoleBinding that grant `delete` on the Secret `cluster-credential-provider-aws` to the ServiceAccount `credential-provider-aws`.
 
 ### Network policy
 
-With `networkPolicy.enabled: true` (the default), the pods accept traffic only on two ports: the gRPC port 8443 from pods in the release namespace, and the health port 8081 from anywhere, for the kubelet's probes. To allow only cluster-gateway on the gRPC port, set `networkPolicy.gatewayPodLabels` to labels that select its pods, for example:
+With `networkPolicy.enabled: true` (the default), the pods accept traffic only on two ports: the gRPC port 8443 from pods in the gateway namespace (`gateway.namespace`, or the release namespace when that is empty), and the health port 8081 from anywhere, for the kubelet's probes. To allow only cluster-gateway on the gRPC port, set `networkPolicy.gatewayPodLabels` to labels that select its pods, for example:
 
 ```yaml
 networkPolicy:

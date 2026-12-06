@@ -22,6 +22,11 @@ spec:
               {{- toYaml . | nindent 14 }}
             {{- else }} {}
             {{- end }}
+          {{- with .Values.gateway.namespace }}
+          namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          {{- end }}
     - ports:
         - protocol: TCP
           port: 8081

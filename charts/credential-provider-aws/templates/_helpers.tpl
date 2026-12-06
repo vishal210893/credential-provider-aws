@@ -24,7 +24,11 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- if not $v.gateway.serviceAccount }}
 {{- fail "gateway.serviceAccount must be set to the ServiceAccount cluster-gateway runs as" }}
 {{- end }}
-{{- range $key, $label := dict "gateway.secretNamespace" $v.gateway.secretNamespace "gateway.serviceAccount" $v.gateway.serviceAccount }}
+{{- $labels := dict "gateway.secretNamespace" $v.gateway.secretNamespace "gateway.serviceAccount" $v.gateway.serviceAccount }}
+{{- if $v.gateway.namespace }}
+{{- $_ := set $labels "gateway.namespace" $v.gateway.namespace }}
+{{- end }}
+{{- range $key, $label := $labels }}
 {{- if not (and (kindIs "string" $label) (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $label)) }}
 {{- fail (printf "%s (%v) must be a DNS-1123 label: lower-case letters, digits and -, at most 63 characters" $key $label) }}
 {{- end }}

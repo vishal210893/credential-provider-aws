@@ -62,6 +62,8 @@ var _ = Describe("guards", func() {
 		Entry("gateway.serviceAccount blank", "vela-system", minimal+"gateway:\n  serviceAccount: \"  \"\n", "gateway.serviceAccount (  ) must be a DNS-1123 label"),
 		Entry("gateway.serviceAccount a full username", "vela-system", minimal+"gateway:\n  serviceAccount: system:serviceaccount:vela-system:gw\n", "gateway.serviceAccount (system:serviceaccount:vela-system:gw) must be a DNS-1123 label"),
 		Entry("gateway.serviceAccount longer than 63", "vela-system", minimal+"gateway:\n  serviceAccount: "+strings.Repeat("a", 64)+"\n", "must be a DNS-1123 label"),
+		Entry("gateway.namespace not a label", "vela-system", minimal+"gateway:\n  namespace: GW_NS\n", "gateway.namespace (GW_NS) must be a DNS-1123 label"),
+		Entry("gateway.namespace longer than 63", "vela-system", minimal+"gateway:\n  namespace: "+strings.Repeat("a", 64)+"\n", "gateway.namespace ("+strings.Repeat("a", 64)+") must be a DNS-1123 label"),
 		Entry("gateway.secretNamespace not a label", "Vela_System", minimal+"gateway:\n  secretNamespace: Vela_System\n", "gateway.secretNamespace (Vela_System) must be a DNS-1123 label"),
 		Entry("leaderElection.leaseDuration a number", "vela-system", minimal+"leaderElection:\n  leaseDuration: 15\n", "leaderElection.leaseDuration (15) must be a duration"),
 		Entry("leaderElection.renewDeadline without a unit", "vela-system", minimal+"leaderElection:\n  renewDeadline: \"10\"\n", "leaderElection.renewDeadline (10) must be a duration"),

@@ -100,6 +100,15 @@ var _ = Describe("RBAC", func() {
 		Entry("in hub-system", "hub-system"),
 	)
 
+	It("keeps the Role, its binding and the ServiceAccount in gateway.secretNamespace when gateway.namespace differs", func() {
+		values := minimal + "gateway:\n  secretNamespace: hub-system\n  namespace: gw-ns\n"
+		objs, err := render(name, "hub-system", values)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(as[rbacv1.Role](objs.one("Role", name)).Namespace).To(Equal("hub-system"))
+		Expect(as[rbacv1.RoleBinding](objs.one("RoleBinding", name)).Subjects).To(Equal(serviceAccountSubject("hub-system")))
+		Expect(as[rbacv1.ClusterRoleBinding](objs.one("ClusterRoleBinding", name+"-hub-system")).Subjects).To(Equal(serviceAccountSubject("hub-system")))
+	})
+
 	It("has no wildcard and no list, watch, patch or delete in any rule", func() {
 		objs := renderOK(name, minimal)
 		var rules []rbacv1.PolicyRule
@@ -153,6 +162,16 @@ var _ = Describe("NetworkPolicy", func() {
 		Entry("only gateway pods with gatewayPodLabels", "networkPolicy:\n  gatewayPodLabels:\n    app: gateway\n",
 			map[string]string{"app": "gateway"}),
 	)
+
+	It("lets the gRPC port in only from gateway.namespace when it is set", func() {
+		values := minimal + "gateway:\n  namespace: gw-ns\nnetworkPolicy:\n  gatewayPodLabels:\n    app: gateway\n"
+		policy := as[networkingv1.NetworkPolicy](renderOK(name, values).one("NetworkPolicy", name))
+		Expect(policy.Namespace).To(Equal("vela-system"))
+		Expect(policy.Spec.Ingress[0].From).To(Equal([]networkingv1.NetworkPolicyPeer{{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": "gw-ns"}},
+			PodSelector:       &metav1.LabelSelector{MatchLabels: map[string]string{"app": "gateway"}},
+		}}))
+	})
 
 	It("is not rendered when disabled", func() {
 		objs := renderOK(name, minimal+"networkPolicy:\n  enabled: false\n")

@@ -100,6 +100,17 @@ var _ = Describe("Deployment", func() {
 		Expect(args).NotTo(ContainElement(ContainSubstring("vela-system")))
 	})
 
+	It("takes the caller's namespace from gateway.namespace when cluster-gateway runs elsewhere", func() {
+		values := minimal + "gateway:\n  secretNamespace: hub-system\n  namespace: gw-ns\n  serviceAccount: cluster-gateway\n"
+		objs, err := render(name, "hub-system", values)
+		Expect(err).NotTo(HaveOccurred())
+		args := as[appsv1.Deployment](objs.one("Deployment", name)).Spec.Template.Spec.Containers[0].Args
+		Expect(args).To(ContainElements(
+			"--namespace=hub-system",
+			"--allowed-caller=system:serviceaccount:gw-ns:cluster-gateway",
+		))
+	})
+
 	It("passes the leader election values and the health check interval", func() {
 		values := minimal + "leaderElection:\n  leaseDuration: 60s\n  renewDeadline: 40s\n  retryPeriod: 5s\nhealthCheckInterval: 1m\n"
 		Expect(container(values).Args).To(ContainElements(
