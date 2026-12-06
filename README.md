@@ -330,7 +330,7 @@ This removes everything the chart created, including the Deployment. Kubernetes 
 
 ## Errors
 
-Errors returned for AWS calls name the operation and, when AWS sent one, the request ID, for example `sts:AssumeRole: AccessDenied: ... (request ID 0c6b7f1e-...)`. They never contain keys, session tokens or bearer tokens.
+Errors returned for AWS calls name the operation, the cluster and, when AWS sent one, the request ID, for example `sts:AssumeRole for cluster spoke-a: AccessDenied: ... (request ID 0c6b7f1e-...)`. The token presign names the EKS cluster instead (`sts:PresignGetCallerIdentity for EKS cluster ...`). They never contain keys, session tokens or bearer tokens.
 
 ## Flags
 

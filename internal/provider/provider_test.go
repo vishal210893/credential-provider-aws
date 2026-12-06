@@ -185,7 +185,7 @@ var _ = Describe("Provider", func() {
 				cred, err := getCredential()
 				Expect(err).To(HaveOccurred())
 				Expect(cred).To(BeZero())
-				Expect(err.Error()).To(HavePrefix("sts:PresignGetCallerIdentity"))
+				Expect(err.Error()).To(HavePrefix("sts:PresignGetCallerIdentity for EKS cluster eks-spoke-a: "))
 				Expect([]bool{sdk.IsPermissionDenied(err), sdk.IsInvalidConfig(err), sdk.IsUnavailable(err)}).To(Equal(kind))
 				for _, s := range []string{"AKIAPODFAKE", "pod-fake-secret", "pod-fake-session-token", "ASIA1", "fake-secret-1", "fake-session-token-1", "ext-123"} {
 					Expect(err.Error()).NotTo(ContainSubstring(s))
@@ -199,6 +199,10 @@ var _ = Describe("Provider", func() {
 			fake.AssumeErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
 			_, err := getCredential()
 			Expect(sdk.IsPermissionDenied(err)).To(BeTrue())
+			Expect(err).To(MatchError("sts:AssumeRole for cluster spoke-a: AccessDenied: not authorized"))
+			for _, s := range []string{"AKIAPODFAKE", "pod-fake-secret", "pod-fake-session-token", "ext-123"} {
+				Expect(err.Error()).NotTo(ContainSubstring(s))
+			}
 		})
 	})
 
@@ -234,6 +238,10 @@ var _ = Describe("Provider", func() {
 			fake.DescribeErr = &smithy.GenericAPIError{Code: "ResourceNotFoundException", Message: "No cluster found for name: eks-spoke-a."}
 			_, err := describeCluster()
 			Expect(sdk.IsInvalidConfig(err)).To(BeTrue())
+			Expect(err).To(MatchError("eks:DescribeCluster for cluster spoke-a: ResourceNotFoundException: No cluster found for name: eks-spoke-a."))
+			for _, s := range []string{"ASIA1", "fake-secret-1", "fake-session-token-1", "ext-123"} {
+				Expect(err.Error()).NotTo(ContainSubstring(s))
+			}
 		})
 	})
 

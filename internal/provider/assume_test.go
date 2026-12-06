@@ -108,7 +108,7 @@ var _ = Describe("spokeSession", func() {
 			fake.AssumeErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
 			_, err := spokeSession(ctx, fake, hub, cfg, cluster)
 			Expect(sdk.IsPermissionDenied(err)).To(BeTrue())
-			Expect(err.Error()).To(HavePrefix("sts:AssumeRole"))
+			Expect(err.Error()).To(HavePrefix("sts:AssumeRole for cluster " + cluster + ": "))
 			Expect(fake.Calls()).To(HaveLen(1))
 		},
 		Entry("one hop", ""),
@@ -119,6 +119,7 @@ var _ = Describe("spokeSession", func() {
 		fake.NoCredentials = true
 		_, err := spokeSession(ctx, fake, hub, cfg, cluster)
 		Expect(sdk.IsUnavailable(err)).To(BeTrue())
+		Expect(err).To(MatchError("sts:AssumeRole for cluster spoke-a: no credentials returned for " + roleArn))
 	})
 
 	DescribeTable("returns Unavailable naming the role when AWS answers with a missing key field",

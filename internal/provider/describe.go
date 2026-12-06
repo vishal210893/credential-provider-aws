@@ -36,7 +36,7 @@ func (p *Provider) DescribeCluster(ctx context.Context, req sdk.DescribeRequest)
 	}
 	out, err := p.clients.EKS(cfg.Region, session).DescribeCluster(ctx, &eks.DescribeClusterInput{Name: aws.String(cfg.ClusterName)})
 	if err != nil {
-		return sdk.ClusterDescription{}, awsError("eks:DescribeCluster", err)
+		return sdk.ClusterDescription{}, awsError("eks:DescribeCluster for cluster "+req.Cluster, err)
 	}
 	return describe(req.Cluster, out)
 }

@@ -24,8 +24,10 @@ import (
 	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
 )
 
-// awsError turns an AWS SDK error into an sdk error, prefixed with the operation, for example
-// "sts:AssumeRole: AccessDenied: ... (request ID ...)". A nil err returns nil.
+// awsError turns an AWS SDK error into an sdk error, prefixed with op, for example
+// "sts:AssumeRole for cluster spoke-a: AccessDenied: ... (request ID ...)". Callers name the
+// cluster in op so an operator can tell which spoke failed; op must hold nothing secret. A nil
+// err returns nil.
 func awsError(op string, err error) error {
 	if err == nil {
 		return nil

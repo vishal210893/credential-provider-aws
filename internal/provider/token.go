@@ -39,7 +39,7 @@ func eksToken(ctx context.Context, p presignAPI, clusterName string) (string, er
 		})
 	})
 	if err != nil {
-		return "", awsError("sts:PresignGetCallerIdentity", err)
+		return "", awsError("sts:PresignGetCallerIdentity for EKS cluster "+clusterName, err)
 	}
 	return "k8s-aws-v1." + base64.RawURLEncoding.EncodeToString([]byte(presigned.URL)), nil
 }
