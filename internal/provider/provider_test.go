@@ -178,6 +178,22 @@ var _ = Describe("Provider", func() {
 			Expect(fake.Presigns()).To(Equal([]presignCall{{CallerKey: "ASIA2", ClusterName: "eks-spoke-a"}}))
 		})
 
+		DescribeTable("maps a presign failure and returns no token",
+			func(presignErr error, kind []bool) {
+				fake.PresignErr = presignErr
+				cred, err := getCredential()
+				Expect(err).To(HaveOccurred())
+				Expect(cred).To(BeZero())
+				Expect(err.Error()).To(HavePrefix("sts:PresignGetCallerIdentity"))
+				Expect([]bool{sdk.IsPermissionDenied(err), sdk.IsInvalidConfig(err), sdk.IsUnavailable(err)}).To(Equal(kind))
+				for _, s := range []string{"AKIAPODFAKE", "pod-fake-secret", "pod-fake-session-token", "ASIA1", "fake-secret-1", "fake-session-token-1", "ext-123"} {
+					Expect(err.Error()).NotTo(ContainSubstring(s))
+				}
+			},
+			Entry("AccessDenied", &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}, []bool{true, false, false}),
+			Entry("a plain error", errors.New("sign request: boom"), []bool{false, false, true}),
+		)
+
 		It("returns PermissionDenied when AssumeRole is refused", func() {
 			fake.AssumeErr = &smithy.GenericAPIError{Code: "AccessDenied", Message: "not authorized"}
 			_, err := getCredential()

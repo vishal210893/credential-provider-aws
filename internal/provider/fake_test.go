@@ -43,6 +43,7 @@ type fakeAWS struct {
 	EditCreds     func(*types.Credentials)   // when set, changes the credentials AssumeRole returns
 	Cluster       *eks.DescribeClusterOutput // DescribeCluster returns this
 	DescribeErr   error                      // DescribeCluster fails with this error when set
+	PresignErr    error                      // PresignGetCallerIdentity fails with this error when set
 
 	mu        sync.Mutex
 	calls     []assumeCall
@@ -159,6 +160,9 @@ func (p fakePresigner) PresignGetCallerIdentity(ctx context.Context, in *sts.Get
 	c, err := p.creds.Retrieve(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if p.f.PresignErr != nil {
+		return nil, p.f.PresignErr
 	}
 	out, err := sts.NewPresignClient(sts.New(sts.Options{Region: "us-west-2", Credentials: p.creds})).PresignGetCallerIdentity(ctx, in, optFns...)
 	if err != nil {
