@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/smithy-go"
 	"github.com/oam-dev/cluster-gateway/credential-providers/sdk"
@@ -217,9 +218,16 @@ var _ = Describe("Provider", func() {
 			Expect(aws.ToString(describes[0].In.Name)).To(Equal("eks-spoke-a"))
 			Expect(describes[0].CallerKey).To(Equal("ASIA1"))
 
-			want, err := describe(eksCluster(types.ClusterStatusActive))
+			want, err := describe(cluster, eksCluster(types.ClusterStatusActive))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(d).To(Equal(want))
+		})
+
+		It("names the cluster when EKS answers without one", func() {
+			fake.Cluster = &eks.DescribeClusterOutput{}
+			_, err := describeCluster()
+			Expect(sdk.IsUnavailable(err)).To(BeTrue())
+			Expect(err).To(MatchError("eks:DescribeCluster for cluster spoke-a: no cluster in the answer"))
 		})
 
 		It("returns InvalidConfig when EKS does not know the cluster", func() {

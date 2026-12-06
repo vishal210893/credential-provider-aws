@@ -20,7 +20,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,13 +38,13 @@ func (p *Provider) DescribeCluster(ctx context.Context, req sdk.DescribeRequest)
 	if err != nil {
 		return sdk.ClusterDescription{}, awsError("eks:DescribeCluster", err)
 	}
-	return describe(out)
+	return describe(req.Cluster, out)
 }
 
-// describe maps an EKS answer to the SDK's description.
-func describe(out *eks.DescribeClusterOutput) (sdk.ClusterDescription, error) {
+// describe maps the EKS answer for cluster to the SDK's description.
+func describe(cluster string, out *eks.DescribeClusterOutput) (sdk.ClusterDescription, error) {
 	if out == nil || out.Cluster == nil {
-		return sdk.ClusterDescription{}, sdk.Unavailable(errors.New("eks:DescribeCluster: no cluster in the answer"))
+		return sdk.ClusterDescription{}, sdk.Unavailable(fmt.Errorf("eks:DescribeCluster for cluster %s: no cluster in the answer", cluster))
 	}
 	c := out.Cluster
 

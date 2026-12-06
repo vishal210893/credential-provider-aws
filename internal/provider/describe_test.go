@@ -44,7 +44,7 @@ func eksCluster(status types.ClusterStatus) *eks.DescribeClusterOutput {
 var _ = Describe("describe", func() {
 	DescribeTable("maps the EKS status to a phase",
 		func(status types.ClusterStatus, phase sdk.Phase) {
-			d, err := describe(eksCluster(status))
+			d, err := describe("spoke-a", eksCluster(status))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(d.Phase).To(Equal(phase))
 		},
@@ -62,14 +62,14 @@ var _ = Describe("describe", func() {
 			Code:    types.ClusterIssueCodeEc2SubnetNotFound,
 			Message: aws.String("subnet-123 was deleted"),
 		}}}
-		d, err := describe(out)
+		d, err := describe("spoke-a", out)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d.Phase).To(Equal(sdk.PhaseDegraded))
 		Expect(d.Issues).To(Equal([]sdk.Issue{{Code: string(types.ClusterIssueCodeEc2SubnetNotFound), Message: "subnet-123 was deleted", Severity: "Error"}}))
 	})
 
 	It("copies the endpoint, version, decoded CA and details", func() {
-		d, err := describe(eksCluster(types.ClusterStatusActive))
+		d, err := describe("spoke-a", eksCluster(types.ClusterStatusActive))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d.Endpoint).To(Equal("https://ABCDEF.gr7.us-west-2.eks.amazonaws.com"))
 		Expect(d.Version).To(Equal("1.31"))
@@ -90,7 +90,7 @@ var _ = Describe("describe", func() {
 		out := eksCluster(types.ClusterStatusCreating)
 		out.Cluster.Endpoint = nil
 		out.Cluster.CertificateAuthority = nil
-		d, err := describe(out)
+		d, err := describe("spoke-a", out)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(d.Endpoint).To(BeEmpty())
 		Expect(d.CAPEM).To(BeEmpty())
@@ -99,7 +99,7 @@ var _ = Describe("describe", func() {
 
 	DescribeTable("returns Unavailable for an answer it cannot use",
 		func(out *eks.DescribeClusterOutput) {
-			_, err := describe(out)
+			_, err := describe("spoke-a", out)
 			Expect(err).To(HaveOccurred())
 			Expect(sdk.IsUnavailable(err)).To(BeTrue())
 		},
