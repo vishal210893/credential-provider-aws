@@ -161,7 +161,7 @@ The chart is in `charts/credential-provider-aws`. It has not been installed on a
 ### Prerequisites
 
 - A hub EKS cluster on Kubernetes 1.24 or later, running cluster-gateway with credential provider support.
-- The namespace cluster-gateway reads its cluster Secrets from, for example `vela-system`. The chart must be installed in that namespace. If cluster-gateway itself runs in another namespace, set `gateway.namespace`; see [The gateway's ServiceAccount](#the-gateways-serviceaccount).
+- Install the chart into `vela-system`, next to cluster-gateway. That is the namespace KubeVela's cluster-gateway reads its cluster Secrets from, and the chart must be installed in it. Only if the cluster-gateway pod runs in a different namespace, set `gateway.namespace`; see [The gateway's ServiceAccount](#the-gateways-serviceaccount).
 - The name of the ServiceAccount cluster-gateway runs under. See [The gateway's ServiceAccount](#the-gateways-serviceaccount).
 - The IAM roles from [IAM setup](#iam-setup).
 - For EKS Pod Identity, the EKS Pod Identity Agent add-on on the hub cluster.
@@ -300,7 +300,7 @@ When `defaultIdentity` is empty, the chart writes `irsa` to the settings file if
 kubectl -n <namespace> get deploy <gateway deployment> -o jsonpath='{.spec.template.spec.serviceAccountName}'
 ```
 
-The provider accepts only `system:serviceaccount:<gateway.namespace>:<gateway.serviceAccount>`, and `gateway.namespace` defaults to `gateway.secretNamespace`. With KubeVela's vela-core chart, cluster-gateway runs as `kubevela-cluster-gateway` in `vela-system` and reads Secrets from `vela-system`, so leave `gateway.namespace` empty. With the standalone cluster-gateway chart, it runs in its release namespace and reads Secrets from another one, `open-cluster-management-credentials` by default; install the provider in the Secrets namespace and set `gateway.namespace` to the gateway's release namespace:
+The provider accepts only `system:serviceaccount:<gateway.namespace>:<gateway.serviceAccount>`, and `gateway.namespace` defaults to `gateway.secretNamespace`. By default everything lives in `vela-system`: with KubeVela's vela-core chart, cluster-gateway runs as `kubevela-cluster-gateway` in `vela-system` and reads Secrets from `vela-system`, so leave `gateway.namespace` empty. Set `gateway.namespace` only when the gateway pod runs elsewhere. With the standalone cluster-gateway chart, it runs in its release namespace and reads Secrets from another one, `open-cluster-management-credentials` by default; install the provider in the Secrets namespace and set `gateway.namespace` to the gateway's release namespace:
 
 ```yaml
 gateway:
