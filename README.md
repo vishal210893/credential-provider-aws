@@ -227,6 +227,7 @@ The leader is the pod that is ready. Other pods are standbys and stay not ready 
 | `gateway.secretNamespace` | `vela-system` | Where cluster-gateway reads cluster Secrets. Must equal the release namespace. |
 | `gateway.namespace` | `""` | The namespace cluster-gateway's pod and ServiceAccount run in. Empty means `gateway.secretNamespace`. Used for `--allowed-caller` and the network policy. |
 | `gateway.serviceAccount` | `kubevela-cluster-gateway` | The name (not the `system:serviceaccount:...` username) of the ServiceAccount cluster-gateway runs under; the only caller the provider accepts. |
+| `commonLabels` | `{}` | Extra labels added to every object the chart renders and to the pod template. They are never added to selectors. The Secret and Lease the provider creates at runtime do not get them. |
 | `replicas` | `1` | Number of pods. See [Replicas](#replicas). |
 | `leaderElection.leaseDuration` | `15s` | How long a Lease is valid before another pod may take it. |
 | `leaderElection.renewDeadline` | `10s` | How long the leader keeps trying to renew before it gives the Lease up. |

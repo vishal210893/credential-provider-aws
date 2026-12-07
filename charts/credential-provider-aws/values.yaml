@@ -17,6 +17,9 @@ gateway:
   # ServiceAccount cluster-gateway runs as: the only caller the provider accepts.
   serviceAccount: kubevela-cluster-gateway
 
+# Extra labels on every object and on the pods; never added to selectors.
+commonLabels: {}
+
 # Number of pods; only the leader is ready, so more than 1 leaves the Deployment looking degraded.
 replicas: 1
 
